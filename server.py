@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import media
+import devices
 
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -53,7 +54,9 @@ class Job:
             raise media.MediaError("This file is empty.")
         if self.total + 64 * 1024**2 > shutil.disk_usage(root).free:
             raise media.MediaError("Not enough temporary space. Try the command-line tool locally.")
-        self.settings = media.Settings(payload["mode"], payload["quality"], payload["framing"])
+        self.settings = media.Settings(
+            payload["mode"], payload["quality"], payload["framing"], payload.get("subtitles", "auto")
+        )
         self.id = secrets.token_hex(16)
         self.directory = root / self.id
         self.directory.mkdir()
@@ -63,6 +66,7 @@ class Job:
             suffix = ""
         self.source = self.directory / ("source" + suffix)
         self.result = self.directory / "output"
+        self.thumbnail = media.thumbnail_path(self.result)
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
         self.touched = time.monotonic()
@@ -98,6 +102,7 @@ class Job:
                     duration=plan.duration,
                     fps=plan.fps,
                     preserved=plan.preserved,
+                    subtitled=plan.subtitled,
                 )
                 media.encode(
                     self.source,
@@ -106,7 +111,11 @@ class Job:
                     lambda fraction: self.status.update(progress=fraction),
                     self.cancelled,
                 )
-                self.status.update(state="done", size=self.result.stat().st_size)
+                self.status.update(
+                    state="done",
+                    size=self.result.stat().st_size,
+                    thumbnail=self.thumbnail.is_file(),
+                )
             except media.Cancelled:
                 pass
             except (media.MediaError, OSError) as exc:
@@ -118,6 +127,7 @@ class Job:
                 self.source.unlink(missing_ok=True)
                 if self.status["state"] != "done":
                     self.result.unlink(missing_ok=True)
+                    self.thumbnail.unlink(missing_ok=True)
                 self.touched = time.monotonic()
                 if self.cancelled.is_set():
                     shutil.rmtree(self.directory, ignore_errors=True)
@@ -238,6 +248,40 @@ class Handler(BaseHTTPRequestHandler):
                     original = Path(job.status["name"])
                     name = media.unique_name(original.stem, original.suffix, taken)
                     archive.write(job.result, job.status["folder"] + "/" + name)
+                    if job.status.get("thumbnail") and job.thumbnail.is_file():
+                        thumb = media.thumbnail_path(Path(name)).name
+                        archive.write(job.thumbnail, job.status["folder"] + "/" + thumb)
+
+    def send(self, payload):
+        """Copy finished results straight into a connected PSP's VIDEO and MUSIC folders."""
+        from pocketshift import publish
+
+        if self.server.preview_host:
+            raise media.MediaError("Sending to a device is only available in the local app.")
+        found = {str(d.root): d for d in devices.find()}
+        device = found.get(payload.get("root"))
+        if not device:
+            raise media.MediaError("The PSP is no longer connected. Reconnect it and try again.")
+        jobs = [self.job(key) for key in dict.fromkeys(payload.get("ids", []))]
+        if not jobs or any(j.status["state"] != "done" for j in jobs):
+            raise media.MediaError("The selected outputs aren't ready.")
+        needed = sum(j.status["size"] for j in jobs) + 1024**2
+        if needed > device.free:
+            raise media.MediaError("Not enough free space on the PSP storage.")
+        saved = []
+        for job in jobs:
+            with job.lock:
+                folder = device.root / job.status["folder"]
+                folder.mkdir(exist_ok=True)
+                with tempfile.TemporaryDirectory() as work:
+                    name = Path(job.status["name"])
+                    temp = Path(work) / ("pending" + name.suffix)
+                    shutil.copyfile(job.result, temp)
+                    if job.status.get("thumbnail") and job.thumbnail.is_file():
+                        shutil.copyfile(job.thumbnail, media.thumbnail_path(temp))
+                    result = publish(temp, folder, name.name, name.suffix, shutil.move)
+                saved.append(f"{job.status['folder']}/{result.name}")
+        return {"saved": saved}
 
     def route(self):
         host = self.headers.get("Host", "").lower().split(":")[0]
@@ -262,6 +306,11 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if url.path == "/api/archive":
                 return self.archive(url.query.split(","))
+            if url.path == "/api/devices":
+                found = [] if self.server.preview_host else devices.find()
+                return self.respond({"devices": [d.as_json() for d in found]})
+        if self.command == "POST" and url.path == "/api/send":
+            return self.respond(self.send(json.loads(self.body(65536))))
         if self.command == "POST" and url.path == "/api/jobs":
             payload = json.loads(self.body(8192))
             with self.server.registry_lock:

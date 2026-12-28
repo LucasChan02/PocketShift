@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-RUNTIME = {"media.py", "pocketshift.py", "server.py"}
+RUNTIME = {"media.py", "pocketshift.py", "server.py", "devices.py"}
 DOCS = {
     "README.md",
     "REFERENCE.md",

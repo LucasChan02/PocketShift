@@ -10,7 +10,9 @@ const mode = () => document.querySelector('input[name="mode"]:checked').value;
 const queue = [];
 let config,
   running = false,
-  controller;
+  controller,
+  device = null,
+  sending = false;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function drawWaves() {
@@ -60,6 +62,7 @@ function settings() {
     mode: mode(),
     quality: $("quality").value,
     framing: mode() === "video" ? $("framing").value : "fit",
+    subtitles: mode() === "audio" ? "off" : $("subtitles").value,
   };
 }
 
@@ -78,6 +81,7 @@ function showSettings() {
     ? "Up to " + ceiling / 1000 + " Mbps"
     : rate.toLocaleString("en-US") + " kbps target";
   $("framingField").hidden = selectedMode !== "video";
+  $("subtitleField").hidden = selectedMode === "audio";
   $("videoDetail").hidden = selectedMode === "audio";
   $("videoSpec").textContent = "MP4 · H.264 · 480 × 272";
   $("videoSpec").title = rateLabel + " with " + aac + " kbps AAC-LC stereo";
@@ -205,6 +209,11 @@ function update() {
   $("zip").classList.toggle("cds--btn--secondary", !$("start").hidden);
   $("zip").classList.toggle("cds--btn--primary", $("start").hidden);
   $("zip").href = "/api/archive?" + done.map((row) => row.id).join(",");
+  $("send").hidden = !done.length || running || !device;
+  $("send").disabled = sending;
+  if (device) {
+    $("send").title = "Copy to " + device.root + " · " + bytes(device.free) + " free";
+  }
   for (const row of queue) {
     row.button.disabled = running;
     const isAudio = row.folder
@@ -225,7 +234,10 @@ function update() {
 
 function different(previous, next) {
   return (
-    previous.quality !== next.quality || previous.mode !== next.mode || previous.framing !== next.framing
+    previous.quality !== next.quality ||
+    previous.mode !== next.mode ||
+    previous.framing !== next.framing ||
+    previous.subtitles !== next.subtitles
   );
 }
 
@@ -262,6 +274,7 @@ async function convert(row, options, signal) {
       row.options = options;
       row.small.textContent =
         (job.preserved ? "Copied · " : "Ready · ") +
+        (job.subtitled ? "Subtitled · " : "") +
         job.folder +
         "/" +
         job.name +
@@ -350,7 +363,43 @@ $("reset").onclick = () => {
   document.querySelector('[name="mode"][value="auto"]').checked = true;
   $("quality").value = "best";
   $("framing").value = "fit";
+  $("subtitles").value = "auto";
   showSettings();
+  update();
+};
+
+// Media Manager-style device handling: write straight to a connected PSP.
+async function findDevice() {
+  if (!config || config.remote) return;
+  try {
+    const { devices } = await api("devices");
+    const next = devices.length === 1 ? devices[0] : null;
+    if (next?.root !== device?.root || next?.free !== device?.free) {
+      device = next;
+      update();
+    }
+  } catch {
+    /* The device list is optional. */
+  }
+}
+setInterval(findDevice, 4000);
+$("send").onclick = async () => {
+  const ready = queue.filter((row) => row.state === "done");
+  if (!device || !ready.length) return;
+  sending = true;
+  update();
+  $("sendStatus").hidden = false;
+  $("sendStatus").textContent = "Copying to " + device.root + "…";
+  try {
+    const body = JSON.stringify({ root: device.root, ids: ready.map((row) => row.id) });
+    const { saved } = await api("send", "POST", body);
+    $("sendStatus").textContent =
+      "Copied " + saved.length + (saved.length === 1 ? " file" : " files") + " to the PSP. Eject it safely before unplugging.";
+  } catch (error) {
+    $("sendStatus").textContent = error.message;
+  }
+  sending = false;
+  await findDevice();
   update();
 };
 $("options").onchange = () => {
@@ -385,6 +434,7 @@ api("status")
       : "Files are processed locally on this computer.";
     showSettings();
     update();
+    findDevice();
   })
   .catch(() => {
     $("engine").className = "off";

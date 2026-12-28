@@ -1,0 +1,371 @@
+//! Whole conversions with a real FFmpeg. Skipped, with a note, without one.
+//!
+//! Sources are a second or two long so that the slow presets stay quick.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use pocketshift_core::Error;
+use pocketshift_core::convert::{Converted, Destination};
+use pocketshift_core::encode::{CancelToken, Engine, thumbnail_path};
+use pocketshift_core::info::inspect;
+use pocketshift_core::plan::{Framing, Mode, Quality, Settings, Subtitle, SubtitleMode};
+use pocketshift_core::tools::Tools;
+
+fn engine() -> Option<Engine> {
+    let tools = Tools::locate().ok()?;
+    tools.check_features().ok()?;
+    Some(Engine::new(tools))
+}
+
+macro_rules! require_engine {
+    () => {
+        match engine() {
+            Some(engine) => engine,
+            None => {
+                eprintln!("skipped: FFmpeg with libx264 is not available");
+                return;
+            }
+        }
+    };
+}
+
+fn ffmpeg(engine: &Engine, target: &Path, args: &[&str]) {
+    let status = Command::new(&engine.tools.ffmpeg)
+        .args(["-nostdin", "-v", "error", "-y"])
+        .args(args)
+        .arg(target)
+        .status()
+        .expect("ffmpeg starts");
+    assert!(status.success(), "ffmpeg failed for {}", target.display());
+}
+
+/// Picture and tone, one second long.
+fn clip(engine: &Engine, path: &Path, size: &str, extra: &[&str]) {
+    let picture = format!("testsrc2=size={size}:rate=30:duration=1");
+    let mut args = vec!["-f", "lavfi", "-i", &picture];
+    args.extend(["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=1"]);
+    args.extend(["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]);
+    args.extend(extra);
+    ffmpeg(engine, path, &args);
+}
+
+fn settings(mode: Mode, quality: Quality) -> Settings {
+    Settings::new(mode, quality, Framing::Fit, SubtitleMode::Auto).unwrap()
+}
+
+struct Output {
+    done: Converted,
+    progress: Vec<f64>,
+}
+
+fn convert(engine: &Engine, file: &Path, settings: Settings, root: &Path) -> Output {
+    let destination = Destination {
+        root: root.to_owned(),
+        stage_locally: false,
+    };
+    let mut progress = Vec::new();
+    let done = engine
+        .convert(
+            file,
+            settings,
+            &destination,
+            &mut |fraction| progress.push(fraction),
+            &CancelToken::new(),
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+    assert_eq!(progress.last(), Some(&1.0));
+    assert!(progress.windows(2).all(|p| p[0] <= p[1]), "{progress:?}");
+    Output { done, progress }
+}
+
+fn entries(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+const SRT: &str = "1\n00:00:00,000 --> 00:00:01,000\nHello\n";
+
+#[test]
+fn two_pass_video_with_subtitles_then_a_remux_of_the_result() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    // Characters that must survive both levels of filter escaping.
+    let stem = "O'Brien [1], a;b é";
+    let source = dir.path().join(format!("{stem}.mkv"));
+    clip(&engine, &source, "640x360", &[]);
+    fs::write(dir.path().join(format!("{stem}.en.srt")), SRT).unwrap();
+
+    let first = convert(
+        &engine,
+        &source,
+        settings(Mode::Auto, Quality::Balanced),
+        &out,
+    );
+    assert!(first.done.plan.two_pass());
+    if engine.context.caps.subtitles {
+        assert!(matches!(first.done.plan.subtitle, Some(Subtitle::File(_))));
+    }
+    assert_eq!(
+        first.done.path,
+        out.join("VIDEO").join(format!("{stem}.MP4"))
+    );
+    assert!(thumbnail_path(&first.done.path).is_file());
+    assert!(first.progress.len() > 1);
+    // Nothing but the pair is left behind.
+    assert_eq!(
+        entries(&out.join("VIDEO")),
+        [format!("{stem}.MP4"), format!("{stem}.THM")]
+    );
+
+    let thumbnail = inspect(&engine.tools, &first.done.path).unwrap();
+    assert_eq!(thumbnail.major_brand.as_deref(), Some("MSNV"));
+
+    // Our own export is PSP-compatible, so Best quality copies it.
+    let again = convert(
+        &engine,
+        &first.done.path,
+        settings(Mode::Auto, Quality::Best),
+        &out,
+    );
+    assert!(again.done.plan.preserve_video);
+    assert_eq!(
+        again.done.path,
+        out.join("VIDEO").join(format!("{stem} (2).MP4"))
+    );
+    assert!(thumbnail_path(&again.done.path).is_file());
+}
+
+#[test]
+fn embedded_text_subtitles_and_a_silent_source() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let srt = dir.path().join("text.srt");
+    fs::write(&srt, SRT).unwrap();
+    let source = dir.path().join("it's [subbed].mkv");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=25:duration=1",
+            "-i",
+            srt.to_str().unwrap(),
+            "-map",
+            "0:v",
+            "-map",
+            "1:s",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:s",
+            "srt",
+            "-disposition:s:0",
+            "forced",
+        ],
+    );
+    fs::remove_file(&srt).unwrap();
+    let result = convert(
+        &engine,
+        &source,
+        settings(Mode::Video, Quality::Compact),
+        &out,
+    );
+    let plan = &result.done.plan;
+    assert_eq!(plan.audio, None);
+    if engine.context.caps.subtitles {
+        assert!(matches!(
+            plan.subtitle,
+            Some(Subtitle::Text { order: 0, .. })
+        ));
+    }
+    let info = inspect(&engine.tools, &result.done.path).unwrap();
+    assert_eq!(info.audio.len(), 1, "a silent track is added");
+}
+
+#[test]
+fn hdr_video_is_tone_mapped() {
+    let engine = require_engine!();
+    if !(engine.context.caps.zscale && engine.context.caps.tonemap) {
+        eprintln!("skipped: no zscale/tonemap");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("hdr.mkv");
+    clip(
+        &engine,
+        &source,
+        "640x360",
+        &["-vf", "format=yuv420p10le,setparams=color_trc=smpte2084"],
+    );
+    let result = convert(
+        &engine,
+        &source,
+        settings(Mode::Auto, Quality::Best),
+        dir.path(),
+    );
+    assert!(result.done.plan.hdr);
+}
+
+#[test]
+fn music_with_cover_art_copying_and_pcm() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let cover = dir.path().join("cover.png");
+    ffmpeg(
+        &engine,
+        &cover,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=500x400",
+            "-frames:v",
+            "1",
+        ],
+    );
+    let source = dir.path().join("Song.flac");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=sample_rate=48000:duration=2",
+            "-i",
+            cover.to_str().unwrap(),
+            "-map",
+            "0:a",
+            "-map",
+            "1:v",
+            "-c:v",
+            "copy",
+            "-disposition:v",
+            "attached_pic",
+            "-metadata",
+            "title=A Song",
+        ],
+    );
+
+    let mp3 = convert(&engine, &source, settings(Mode::Auto, Quality::Best), &out);
+    assert!(mp3.done.plan.cover.is_some() && !mp3.done.plan.preserved());
+    assert_eq!(mp3.done.path, out.join("MUSIC").join("Song.MP3"));
+    let info = inspect(&engine.tools, &mp3.done.path).unwrap();
+    assert_eq!(info.title.as_deref(), Some("A Song"));
+    assert!(info.video.iter().any(|v| v.artwork));
+
+    // The exported MP3 is eligible for copying.
+    let copy = convert(
+        &engine,
+        &mp3.done.path,
+        settings(Mode::Auto, Quality::Best),
+        &out,
+    );
+    assert!(copy.done.plan.preserve_mp3);
+
+    let m4a_source = dir.path().join("tone.m4a");
+    ffmpeg(
+        &engine,
+        &m4a_source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=sample_rate=44100:duration=2",
+            "-ac",
+            "2",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+        ],
+    );
+    let m4a = convert(
+        &engine,
+        &m4a_source,
+        settings(Mode::Auto, Quality::Best),
+        &out,
+    );
+    assert!(m4a.done.plan.preserve_aac);
+    assert_eq!(m4a.done.path, out.join("MUSIC").join("tone.M4A"));
+
+    let wav = convert(&engine, &source, settings(Mode::Audio, Quality::Pcm), &out);
+    assert_eq!(wav.done.path, out.join("MUSIC").join("Song.WAV"));
+}
+
+#[test]
+fn cancelling_stops_ffmpeg_and_leaves_nothing_behind() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let source = dir.path().join("long.mkv");
+    // Long enough that the veryslow preset cannot finish first.
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1280x720:rate=30:duration=60",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+        ],
+    );
+    let destination = Destination {
+        root: out.clone(),
+        stage_locally: false,
+    };
+    let cancel = CancelToken::new();
+    let mut calls = 0;
+    let result = engine.convert(
+        &source,
+        settings(Mode::Auto, Quality::Best),
+        &destination,
+        &mut |_| {
+            calls += 1;
+            cancel.cancel();
+        },
+        &cancel,
+    );
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(calls >= 1);
+    assert_eq!(entries(&out.join("VIDEO")), Vec::<String>::new());
+}
+
+#[test]
+fn staging_locally_moves_the_pair_and_failures_are_reported() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("clip.mp4");
+    clip(&engine, &source, "320x240", &[]);
+    let destination = Destination {
+        root: dir.path().join("stick"),
+        stage_locally: true,
+    };
+    let settings = settings(Mode::Auto, Quality::Best);
+    let cancel = CancelToken::new();
+    let done = engine
+        .convert(&source, settings, &destination, &mut |_| {}, &cancel)
+        .unwrap();
+    assert!(done.path.is_file() && thumbnail_path(&done.path).is_file());
+    assert_eq!(entries(&destination.root.join("VIDEO")).len(), 2);
+
+    let missing: PathBuf = dir.path().join("missing.mp4");
+    let result = engine.convert(&missing, settings, &destination, &mut |_| {}, &cancel);
+    assert!(matches!(result, Err(Error::FileNotFound)));
+}

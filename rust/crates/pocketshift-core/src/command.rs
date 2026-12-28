@@ -1,0 +1,335 @@
+//! FFmpeg argument lists. Ports `rate_budget()` through `thumbnail_command()`.
+//!
+//! The lists exclude the program name and match `media.py` argument for
+//! argument; the golden tests compare them.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::caps::Capabilities;
+use crate::filters::{audio_filter, video_filter};
+use crate::plan::{Plan, Quality};
+use crate::probe::FORMAT_WHITELIST;
+use crate::profile::{BFRAMES, COVER_SIZE, FAT32_BUDGET, MAX_FILE, REFS, THUMBNAIL, preset};
+use crate::{Error, Result};
+
+/// What commands depend on besides the plan.
+#[derive(Clone, Copy, Debug)]
+pub struct BuildContext {
+    /// Optional features of the FFmpeg build.
+    pub caps: Capabilities,
+    /// Threads for decoding, filtering and x264.
+    pub threads: u32,
+}
+
+/// Up to six threads, as many as there are processors.
+pub fn default_threads() -> u32 {
+    std::thread::available_parallelism().map_or(2, |n| n.get().min(6) as u32)
+}
+
+/// Which invocation of an encode to build.
+#[derive(Clone, Copy, Debug)]
+pub enum Stage<'a> {
+    /// The only pass.
+    Single,
+    /// Analysis pass of a two-pass encode, with its statistics file prefix.
+    First(&'a Path),
+    /// Encoding pass of a two-pass encode.
+    Second(&'a Path),
+}
+
+#[derive(Default)]
+struct Args(Vec<OsString>);
+
+impl Args {
+    fn add<const N: usize>(&mut self, args: [&str; N]) {
+        self.0.extend(args.map(OsString::from));
+    }
+
+    fn pair(&mut self, flag: &str, value: impl Into<OsString>) {
+        self.0.push(flag.into());
+        self.0.push(value.into());
+    }
+}
+
+/// Highest average video kbit/s that keeps the MP4 inside a FAT32 file.
+pub fn rate_budget(plan: &Plan) -> Option<i64> {
+    if plan.duration == 0.0 {
+        return None;
+    }
+    let total = MAX_FILE as f64 * FAT32_BUDGET * 8.0 / plan.duration / 1000.0;
+    Some((total - f64::from(plan.audio_kbps()) - 24.0) as i64)
+}
+
+/// Average and maximum video rates in kbit/s, lowered to fit the budget.
+pub fn video_rates(plan: &Plan) -> Result<(i64, i64)> {
+    let preset = preset(plan.settings.quality());
+    let (mut rate, mut ceiling) = (preset.video, preset.ceiling);
+    if let Some(budget) = rate_budget(plan) {
+        if budget < 150 {
+            return Err(Error::VideoTooLongForFile);
+        }
+        ceiling = ceiling.min(budget);
+        if rate != 0 {
+            rate = rate.min(budget);
+        }
+    }
+    Ok((rate, ceiling))
+}
+
+/// Python's `Path.absolute()`, leaving a rooted path without a drive alone.
+pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
+    let rooted_without_drive = cfg!(windows)
+        && path.has_root()
+        && !matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(_))
+        );
+    if rooted_without_drive {
+        Ok(path.to_owned())
+    } else {
+        Ok(std::path::absolute(path)?)
+    }
+}
+
+fn aac_options(caps: &Capabilities, kbps: u32, args: &mut Args) {
+    let (encoder, profile) = if caps.aac_at {
+        ("aac_at", "0")
+    } else if caps.libfdk_aac {
+        ("libfdk_aac", "aac_low")
+    } else {
+        ("aac", "aac_low")
+    };
+    args.add(["-c:a", encoder, "-profile:a", profile, "-b:a"]);
+    args.0.push(format!("{kbps}k").into());
+}
+
+/// Embeds front cover art as a small baseline JPEG.
+fn cover_options(plan: &Plan, args: &mut Args) {
+    let Some(cover) = plan.cover else {
+        return;
+    };
+    let size = COVER_SIZE;
+    args.pair("-map", format!("0:{cover}"));
+    args.add(["-c:v", "mjpeg", "-q:v", "3"]);
+    args.pair(
+        "-vf",
+        format!(
+            "scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease:\
+             force_divisible_by=2:flags=lanczos,format=yuvj420p"
+        ),
+    );
+    args.add(["-disposition:v", "attached_pic"]);
+}
+
+fn music_options(ctx: &BuildContext, plan: &Plan, args: &mut Args) -> Result<()> {
+    let quality = plan.settings.quality();
+    if quality == Quality::Pcm {
+        if plan.duration * 176_400.0 > (MAX_FILE - 65536) as f64 {
+            return Err(Error::PcmTooLarge);
+        }
+        args.add(["-ac", "2", "-c:a", "pcm_s16le"]);
+        args.pair(
+            "-af",
+            audio_filter(&ctx.caps, ":osf=s16:dither_method=triangular_hp", 44_100),
+        );
+        args.add(["-f", "wav"]);
+        return Ok(());
+    }
+    if plan.preserve_aac {
+        args.add(["-c:a", "copy"]);
+        cover_options(plan, args);
+        args.add(["-movflags", "+faststart", "-f", "ipod"]);
+        return Ok(());
+    }
+    let kbps = preset(quality).mp3;
+    if !plan.preserve_mp3 && plan.duration * kbps as f64 * 125.0 > MAX_FILE as f64 * FAT32_BUDGET {
+        return Err(Error::Mp3TooLong);
+    }
+    args.add(["-id3v2_version", "3"]);
+    cover_options(plan, args);
+    args.add(["-f", "mp3"]);
+    if plan.preserve_mp3 {
+        args.add(["-c:a", "copy"]);
+    } else {
+        args.add(["-c:a", "libmp3lame"]);
+        args.pair("-b:a", format!("{kbps}k"));
+        args.add(["-compression_level", "0", "-ac", "2"]);
+        args.pair("-af", audio_filter(&ctx.caps, "", 44_100));
+    }
+    Ok(())
+}
+
+fn video_options(
+    ctx: &BuildContext,
+    plan: &Plan,
+    stage: Stage<'_>,
+    source: &Path,
+    video: u32,
+    args: &mut Args,
+) -> Result<()> {
+    if plan.preserve_video {
+        args.pair("-map", format!("0:{video}"));
+        args.add(["-c", "copy"]);
+        return Ok(());
+    }
+    let best = plan.settings.quality() == Quality::Best;
+    let (rate, ceiling) = video_rates(plan)?;
+    // A plan with video always has a frame rate.
+    let graph = video_filter(plan, source).ok_or(Error::NoVideoTrack)?;
+    args.pair("-filter_complex", graph);
+    args.add(["-map", "[v]", "-c:v", "libx264"]);
+    args.pair("-threads:v", ctx.threads.to_string());
+    args.pair("-preset", if best { "veryslow" } else { "slower" });
+    args.add([
+        "-profile:v",
+        "main",
+        "-level:v",
+        "3.0",
+        "-pix_fmt",
+        "yuv420p",
+    ]);
+    args.pair("-refs", REFS.to_string());
+    args.pair("-bf", BFRAMES.to_string());
+    args.add(["-g", "60", "-coder", "ac"]);
+    let x264: &[&str] = if BFRAMES != 0 {
+        &["aq-mode=3", "b-pyramid=none", "weightp=0"]
+    } else {
+        &["aq-mode=3"]
+    };
+    args.pair("-x264-params", x264.join(":"));
+    if best {
+        args.add(["-crf", "15"]);
+    } else {
+        args.pair("-b:v", format!("{rate}k"));
+    }
+    let pass = match stage {
+        Stage::Single => None,
+        Stage::First(log) => Some(("1", log)),
+        Stage::Second(log) => Some(("2", log)),
+    };
+    if let Some((number, log)) = pass {
+        args.pair("-pass", number);
+        args.pair("-passlogfile", log);
+    }
+    args.pair("-maxrate:v", format!("{ceiling}k"));
+    args.pair("-bufsize:v", format!("{}k", plan.vbv_buffer()));
+    args.add(["-colorspace", "smpte170m", "-color_range", "tv"]);
+    if plan.hdr {
+        args.add(["-color_trc", "bt709", "-color_primaries", "bt709"]);
+    }
+    Ok(())
+}
+
+fn audio_track_options(ctx: &BuildContext, plan: &Plan, args: &mut Args) {
+    if plan.preserve_video {
+        // Copied tracks already have matching lengths; -shortest would drop a packet.
+        if let Some(audio) = plan.audio {
+            args.pair("-map", format!("0:{audio}"));
+        }
+        return;
+    }
+    // Finite padding keeps audio aligned even if one track is much shorter.
+    let mut filter = audio_filter(&ctx.caps, ":async=1:first_pts=0", plan.audio_rate);
+    if plan.duration != 0.0 && plan.audio.is_some() {
+        let duration = plan.duration;
+        filter += &format!(",apad=whole_dur={duration:.6},atrim=duration={duration:.6}");
+    }
+    if plan.duration != 0.0 || plan.audio.is_none() {
+        args.add(["-shortest"]);
+    }
+    match plan.audio {
+        Some(audio) => args.pair("-map", format!("0:{audio}")),
+        None => args.pair("-map", "1:a:0"),
+    }
+    aac_options(&ctx.caps, plan.audio_kbps(), args);
+    args.add(["-ac", "2"]);
+    args.pair("-af", filter);
+}
+
+fn base(ctx: &BuildContext, source: &Path) -> Args {
+    let threads = ctx.threads.to_string();
+    let mut args = Args::default();
+    args.add(["-nostdin", "-hide_banner", "-v", "error", "-y", "-xerror"]);
+    args.add(["-abort_on", "empty_output_stream"]);
+    args.add(["-progress", "pipe:1", "-nostats"]);
+    args.pair("-filter_threads", threads.clone());
+    args.pair("-threads", threads);
+    args.add(["-protocol_whitelist", "file"]);
+    args.pair("-format_whitelist", FORMAT_WHITELIST);
+    args.pair("-i", source);
+    args
+}
+
+fn finish(mut args: Args, target: &Path) -> Vec<OsString> {
+    args.pair("-fs", (MAX_FILE + 1).to_string());
+    args.0.push(target.into());
+    args.0
+}
+
+/// One FFmpeg invocation.
+pub fn command(
+    ctx: &BuildContext,
+    source: &Path,
+    target: &Path,
+    plan: &Plan,
+    stage: Stage<'_>,
+) -> Result<Vec<OsString>> {
+    let source = absolute(source)?;
+    let mut args = base(ctx, &source);
+    let title = format!("title={}", plan.title);
+    let Some(video) = plan.video else {
+        let audio = plan.audio.ok_or(Error::NoPlayableTracks)?;
+        args.pair("-map", format!("0:{audio}"));
+        args.add(["-map_metadata", "0", "-map_chapters", "-1"]);
+        args.pair("-metadata", title);
+        music_options(ctx, plan, &mut args)?;
+        return Ok(finish(args, &absolute(target)?));
+    };
+    if matches!(stage, Stage::First(_)) {
+        video_options(ctx, plan, stage, &source, video, &mut args)?;
+        args.add(["-an", "-f", "null", "-"]);
+        return Ok(args.0);
+    }
+    if plan.audio.is_none() {
+        let mut silence = format!("anullsrc=r={}:cl=stereo", plan.audio_rate);
+        if plan.duration != 0.0 {
+            silence += &format!(":d={:.6}", plan.duration);
+        }
+        args.add(["-f", "lavfi"]);
+        args.pair("-i", silence);
+    }
+    // FFmpeg's PSP muxer requires video first and exactly one audio track.
+    video_options(ctx, plan, stage, &source, video, &mut args)?;
+    audio_track_options(ctx, plan, &mut args);
+    args.add(["-map_metadata", "-1", "-map_chapters", "-1"]);
+    args.pair("-metadata", title);
+    args.add(["-movflags", "+faststart", "-f", "psp"]);
+    Ok(finish(args, &absolute(target)?))
+}
+
+/// A baseline JPEG from a representative frame near the start of `video`,
+/// fitted inside the frame with black bars as Sony's PSP software did.
+pub fn thumbnail_command(video: &Path, target: &Path, duration: f64) -> Result<Vec<OsString>> {
+    let (width, height) = THUMBNAIL;
+    let start = if duration != 0.0 {
+        (duration * 0.1).min(60.0)
+    } else {
+        0.0
+    };
+    let mut args = Args::default();
+    args.add(["-nostdin", "-hide_banner", "-v", "error", "-y"]);
+    args.pair("-ss", format!("{start:.3}"));
+    args.pair("-i", absolute(video)?);
+    args.add(["-an", "-frames:v", "1"]);
+    args.pair(
+        "-vf",
+        format!(
+            "thumbnail=48,scale={width}:{height}:force_original_aspect_ratio=decrease:\
+             flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,format=yuvj420p"
+        ),
+    );
+    args.add(["-c:v", "mjpeg", "-q:v", "2", "-f", "image2"]);
+    args.0.push(absolute(target)?.into());
+    Ok(args.0)
+}

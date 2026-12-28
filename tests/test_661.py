@@ -86,6 +86,6 @@ class Firmware661(unittest.TestCase):
         plan = media.plan_for({"streams": tracks}, "test.mkv", media.Settings())
         cmd = media.command(Path("test.mkv"), Path("out.MP4"), plan)
         self.assertEqual(plan.audio, 2)
-        self.assertIn("tonemap=", cmd[cmd.index("-vf") + 1])
+        self.assertIn("tonemap=", cmd[cmd.index("-filter_complex") + 1])
         self.assertEqual(cmd[cmd.index("-crf") + 1], "15")
         self.assertIn("192k", cmd)

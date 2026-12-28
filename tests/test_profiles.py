@@ -130,7 +130,8 @@ class Profiles(unittest.TestCase):
                 plan, result, (v, _) = self.convert(src, trc)
                 self.assertTrue(plan.hdr)
                 self.assertEqual(
-                    (v["color_transfer"], v["color_space"], v["color_primaries"]), ("bt709",) * 3
+                    (v["color_transfer"], v["color_space"], v["color_primaries"]),
+                    ("bt709", "smpte170m", "bt709"),
                 )
                 self.assertEqual(v["avg_frame_rate"], "25/1")
                 frame = run(

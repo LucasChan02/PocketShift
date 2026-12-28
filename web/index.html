@@ -296,6 +296,19 @@
                   </svg>
                 </div>
               </div>
+              <div class="cds--select field" id="subtitleField">
+                <label class="cds--label" for="subtitles">Subtitles</label>
+                <div class="cds--select-input__wrapper">
+                  <select class="cds--select-input" id="subtitles">
+                    <option class="cds--select-option" value="auto" selected>
+                      Burn in default or forced track
+                    </option>
+                    <option class="cds--select-option" value="off">Off</option></select
+                  ><svg aria-hidden="true" class="cds--select__arrow" width="16" height="16">
+                    <use href="#down" />
+                  </svg>
+                </div>
+              </div>
             </fieldset>
             <div class="details" aria-live="polite">
               <div id="videoDetail">
@@ -319,7 +332,13 @@
               >Download ZIP<svg aria-hidden="true" class="cds--btn__icon" width="16" height="16">
                 <use href="#download" /></svg
             ></a>
+            <button class="cds--btn cds--btn--tertiary" id="send" hidden>
+              Send to PSP<svg aria-hidden="true" class="cds--btn__icon" width="16" height="16">
+                <use href="#disk" />
+              </svg>
+            </button>
           </div>
+          <p id="sendStatus" role="status" hidden></p>
         </section>
       </div>
       <footer>
@@ -348,8 +367,8 @@
         <li>
           <strong>Download your converted files</strong>
           <p>
-            Use the download arrow on a finished file, or download and extract the ZIP to get folders
-            ready for your PSP.
+            With the PSP connected, select <b>Send to PSP</b> to copy everything into place. Otherwise
+            download the ZIP and extract it to get folders ready for your PSP.
           </p>
         </li>
         <li>
@@ -363,8 +382,8 @@
           <strong>Copy to the top level of the drive</strong>
           <p>
             Put <b>.MP4</b> files in <b>/VIDEO</b> and <b>.MP3</b>, <b>.M4A</b> or <b>.WAV</b> files in
-            <b>/MUSIC</b>. Create these folders if missing. Merge folders carefully to keep existing
-            files.
+            <b>/MUSIC</b>. Keep each video's same-named <b>.THM</b> thumbnail beside it. Create these
+            folders if missing. Merge folders carefully to keep existing files.
           </p>
         </li>
         <li>
