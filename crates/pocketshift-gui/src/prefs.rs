@@ -1,0 +1,66 @@
+//! Remembered settings, stored as JSON in the user's configuration folder.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// What the app restores at launch. Unknown or missing values fall back to
+/// the defaults, so older or hand-edited files never stop the app.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub mode: String,
+    pub quality: String,
+    pub framing: String,
+    pub subtitles: String,
+    pub folder: PathBuf,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            mode: "auto".into(),
+            quality: "best".into(),
+            framing: "fit".into(),
+            subtitles: "auto".into(),
+            folder: default_folder(),
+        }
+    }
+}
+
+/// `Videos/PSP Export`, or the home folder's equivalent.
+pub fn default_folder() -> PathBuf {
+    dirs::video_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("PSP Export")
+}
+
+fn file() -> Option<PathBuf> {
+    Some(
+        dirs::config_dir()?
+            .join("PocketShift")
+            .join("settings.json"),
+    )
+}
+
+impl Prefs {
+    pub fn load() -> Self {
+        file()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default()
+    }
+
+    /// Best effort: failing to remember settings never interrupts the user.
+    pub fn save(&self) {
+        let Some(path) = file() else { return };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(data) = serde_json::to_vec_pretty(self) {
+            let _ = fs::write(path, data);
+        }
+    }
+}

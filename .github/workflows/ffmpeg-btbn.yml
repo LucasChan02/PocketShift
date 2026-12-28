@@ -1,0 +1,59 @@
+# Builds the bundled FFmpeg for one target and uploads it as the artifact
+# ffmpeg-<target>. The build is cached until its recipe changes.
+name: FFmpeg (BtbN)
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: win64 or linux64
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore FFmpeg
+        id: ffmpeg
+        uses: actions/cache/restore@v6
+        with:
+          path: ffmpeg-dist
+          key: ffmpeg-${{ inputs.target }}-${{ hashFiles('packaging/ffmpeg/recipe.env', 'packaging/ffmpeg/build-btbn.sh', 'packaging/ffmpeg/btbn-addin.sh') }}
+      - name: Free disk space
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+      - name: Build FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        env:
+          TARGET: ${{ inputs.target }}
+        run: FFMPEG_WORK_DIR="$RUNNER_TEMP/ffmpeg-build" bash packaging/ffmpeg/build-btbn.sh "$TARGET" ffmpeg-dist
+      - name: Save FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ffmpeg-dist
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
+      # The Windows build is verified on Windows, by the packaging job.
+      - name: Verify FFmpeg
+        if: inputs.target == 'linux64'
+        run: bash packaging/ffmpeg/verify.sh ffmpeg-dist/bin
+      - name: Pack FFmpeg
+        env:
+          TARGET: ${{ inputs.target }}
+        run: tar -czf "ffmpeg-$TARGET.tar.gz" -C ffmpeg-dist .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-${{ inputs.target }}
+          path: ffmpeg-${{ inputs.target }}.tar.gz
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,80 @@
+//! Runs the built binary.
+
+use std::process::{Command, Output};
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pocketshift-cli"))
+        .args(args)
+        .output()
+        .expect("pocketshift starts")
+}
+
+#[test]
+fn help_lists_the_commands() {
+    let output = run(&["--help"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success());
+    for command in ["convert", "probe", "devices", "doctor"] {
+        assert!(text.contains(command), "{command}");
+    }
+}
+
+#[test]
+fn convert_rejects_unknown_and_inconsistent_settings() {
+    let output = run(&["convert", "-q", "ultra", "x.mp4"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(run(&["convert"]).status.code(), Some(2));
+}
+
+#[test]
+fn convert_scans_a_folder_and_reports_failures() {
+    if !run(&["doctor"]).status.success() {
+        eprintln!("skipped: FFmpeg with libx264 is not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in");
+    std::fs::create_dir(&input).unwrap();
+    let tools = pocketshift_core::tools::Tools::locate().unwrap();
+    let made = Command::new(tools.ffmpeg)
+        .args(["-v", "error", "-f", "lavfi", "-i", "sine=duration=1"])
+        .arg(input.join("tone.wav"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::fs::write(input.join("broken.mp3"), b"not audio").unwrap();
+    std::fs::write(input.join("notes.txt"), b"skipped by the scan").unwrap();
+
+    let out = dir.path().join("out");
+    let output = run(&[
+        "convert",
+        input.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "-q",
+        "compact",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("Converted 1 of 2 files."), "{stdout}");
+    assert!(stderr.contains("Error converting broken.mp3. "), "{stderr}");
+    assert!(out.join("MUSIC").join("tone.MP3").is_file());
+}
+
+#[test]
+fn devices_prints_a_json_array() {
+    let output = run(&["devices", "--json"]);
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(value.is_array());
+}
+
+#[test]
+fn probe_reports_a_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("nothing.mp4");
+    let output = run(&["probe", missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("File not found."));
+}
