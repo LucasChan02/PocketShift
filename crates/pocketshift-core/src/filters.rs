@@ -74,13 +74,7 @@ pub fn video_filter(plan: &Plan, source: &Path) -> Option<OsString> {
     } else {
         "crop=480:272"
     };
-    let mut head = format!("[0:{index}]bwdif=mode=send_frame:deint=interlaced");
-    if let Some(Subtitle::Bitmap { stream, .. }) = plan.subtitle {
-        // Drawn at their authored size, then scaled with the picture.
-        head += &format!(
-            "[deint];[deint][0:{stream}]overlay=x=(W-w)/2:y=H-h:eof_action=pass:repeatlast=0"
-        );
-    }
+    let head = format!("[0:{index}]bwdif=mode=send_frame:deint=interlaced");
     let mut chain = vec![head, format!("fps={rate}:start_time=0")];
     if plan.hdr {
         // Resize at the native depth before converting to floating-point RGB.
@@ -118,25 +112,46 @@ pub fn video_filter(plan: &Plan, source: &Path) -> Option<OsString> {
     }
     chain.extend(["setsar=1", "format=yuv420p"].map(String::from));
 
-    let mut graph = chain.join(",").into_bytes();
-    // Text is rendered at PSP resolution so glyphs stay sharp on the screen.
+    // Subtitles go on the finished 480x272 frame so that cropping can't cut
+    // them and letterboxing can't shrink them. The exception is ASS with Fit,
+    // drawn on the picture so that positioned signs stay where they belong.
     let text = match &plan.subtitle {
         Some(Subtitle::Text { order, .. }) => Some((source, Some(*order))),
         Some(Subtitle::File(file)) => Some((file.as_path(), None)),
         _ => None,
     };
+    let on_picture = plan.styled_subtitle && fit;
+    if !on_picture {
+        chain.push(finish.to_owned());
+    }
+    let mut graph = chain.join(",").into_bytes();
     if let Some((file, track)) = text {
         graph.extend_from_slice(b",subtitles=filename=");
         graph.extend(escape_path(file));
         if let Some(order) = track {
             graph.extend(format!(":si={order}").bytes());
         }
-        let (w, h) = plan.source_size;
-        if w != 0 && h != 0 {
+        let (w, h) = plan.display_size;
+        if on_picture && w != 0 && h != 0 {
             graph.extend(format!(":original_size={w}x{h}").bytes());
         }
     }
-    graph.extend(format!(",{finish}[v]").bytes());
+    if on_picture {
+        graph.extend(format!(",{finish}").bytes());
+    }
+    if let Some(Subtitle::Bitmap { stream, .. }) = plan.subtitle {
+        let height = plan
+            .picture_subtitle_height
+            .map_or_else(|| "-2".to_owned(), |h| h.to_string());
+        graph.extend(
+            format!(
+                "[base];[0:{stream}]scale=480:{height}:flags=lanczos[sub];\
+                 [base][sub]overlay=x=(W-w)/2:y=H-h:eof_action=pass:repeatlast=0,format=yuv420p"
+            )
+            .bytes(),
+        );
+    }
+    graph.extend_from_slice(b"[v]");
     Some(os_string(graph))
 }
 

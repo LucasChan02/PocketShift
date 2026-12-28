@@ -11,10 +11,11 @@ use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode};
 use pocketshift_core::tools::{self, Tools};
-use pocketshift_core::{Error, device, info, scan};
+use pocketshift_core::tracks::{Choices, SubtitleChoice};
+use pocketshift_core::{Error, device, info, scan, series};
 use serde::Serialize;
 
-/// Convert media for the players on PSP system software 6.61.
+/// Convert video and audio files for the PlayStation Portable.
 #[derive(Parser)]
 #[command(name = "pocketshift", version, about)]
 struct Cli {
@@ -51,8 +52,8 @@ struct ConvertArgs {
     #[arg(short, long, default_value = "PSP Export")]
     output: PathBuf,
 
-    /// Auto detects content. Audio extracts sound from video
-    #[arg(short, long, default_value = "auto", value_parser = names(Mode::NAMES))]
+    /// video: make PSP video. audio: make PSP music, also from video files
+    #[arg(short, long, value_parser = names(Mode::NAMES))]
     mode: String,
 
     #[arg(short, long, default_value = "best", value_parser = names(Quality::NAMES))]
@@ -62,9 +63,21 @@ struct ConvertArgs {
     #[arg(long, default_value = "fit", value_parser = names(Framing::NAMES))]
     framing: String,
 
-    /// auto burns in forced/default subtitle tracks or a Movie.srt/.ass beside the video
-    #[arg(long, default_value = "auto", value_parser = names(SubtitleMode::NAMES))]
+    /// default burns in a subtitle file beside the video, else the forced or default track
+    #[arg(long, default_value = "default", value_parser = names(SubtitleMode::NAMES))]
     subtitles: String,
+
+    /// Subtitle file for one video. Other episodes of the series get their matching files
+    #[arg(long, value_name = "FILE", conflicts_with = "subtitle_track")]
+    subtitle_file: Option<PathBuf>,
+
+    /// Burn in the Nth subtitle track of each video, counted from 1
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    subtitle_track: Option<u32>,
+
+    /// Use the Nth audio track of each file, counted from 1
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    audio_track: Option<u32>,
 
     /// Write directly to a connected PSP or Memory Stick instead of -o
     #[arg(long)]
@@ -133,7 +146,18 @@ fn convert(args: &ConvertArgs) -> CliResult {
     }
 
     let engine = Engine::new(tools);
-    let mut failed = 0;
+    let matched = match &args.subtitle_file {
+        Some(file) => {
+            if !file.is_file() {
+                return Err(Error::SubtitleMissing(file.display().to_string()).into());
+            }
+            series::anchor_for(file, &files)
+                .map(|anchor| series::match_series(anchor, file, &files))
+                .unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    let (mut failed, mut skipped) = (0, 0);
     for (index, file) in files.iter().enumerate() {
         if cancel.is_cancelled() {
             return Ok(stopped());
@@ -145,7 +169,17 @@ fn convert(args: &ConvertArgs) -> CliResult {
             file.display()
         ));
         let mut progress = show_progress;
-        match engine.convert(file, settings, &destination, &mut progress, &cancel) {
+        let result = choices(&engine, file, args, matched.get(index)).and_then(|choices| {
+            engine.convert(
+                file,
+                settings,
+                &choices,
+                &destination,
+                &mut progress,
+                &cancel,
+            )
+        });
+        match result {
             Ok(done) => {
                 let extra = if done.plan.subtitled() {
                     " with subtitles"
@@ -156,6 +190,10 @@ fn convert(args: &ConvertArgs) -> CliResult {
             }
             Err(Error::Cancelled) => return Ok(stopped()),
             Err(_) if cancel.is_cancelled() => return Ok(stopped()),
+            Err(Error::NoVideoTrack) => {
+                skipped += 1;
+                say(format_args!("  Skipped. This file has no video."));
+            }
             Err(error) => {
                 failed += 1;
                 let name = file.file_name().unwrap_or(file.as_os_str());
@@ -163,16 +201,52 @@ fn convert(args: &ConvertArgs) -> CliResult {
             }
         }
     }
+    let converted = files.len() - failed - skipped;
     say(format_args!(
-        "Converted {} of {} files.",
-        files.len() - failed,
+        "Converted {converted} of {} files.",
         files.len()
     ));
-    Ok(if failed == 0 {
+    Ok(if failed == 0 && converted > 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// The tracks and subtitle file the flags select for one input.
+fn choices(
+    engine: &Engine,
+    file: &Path,
+    args: &ConvertArgs,
+    matched: Option<&Option<PathBuf>>,
+) -> pocketshift_core::Result<Choices> {
+    let mut choices = Choices::default();
+    if let Some(matched) = matched {
+        match matched {
+            Some(subtitle) => choices.subtitle = Some(SubtitleChoice::File(subtitle.clone())),
+            None => say(format_args!(
+                "  No matching subtitle file. Using the default."
+            )),
+        }
+    }
+    if args.audio_track.is_none() && args.subtitle_track.is_none() {
+        return Ok(choices);
+    }
+    let tracks = engine.tracks(file)?;
+    let nth = |number: u32| number as usize - 1;
+    if let Some(number) = args.audio_track {
+        let track = tracks.audio.get(nth(number)).ok_or(Error::TrackMissing)?;
+        choices.audio_track = Some(track.stream);
+    }
+    if let Some(number) = args.subtitle_track.filter(|_| tracks.video_size.is_some()) {
+        let track = tracks
+            .subtitles
+            .iter()
+            .find(|track| track.order as usize == nth(number))
+            .ok_or(Error::TrackMissing)?;
+        choices.subtitle = Some(SubtitleChoice::Track(track.stream));
+    }
+    Ok(choices)
 }
 
 /// A line of status on stdout. A closed pipe mustn't stop the conversions.
@@ -204,7 +278,7 @@ fn print_json(value: &impl Serialize) -> Result<(), Box<dyn std::error::Error>> 
 
 fn probe(file: &Path) -> CliResult {
     if !file.is_file() {
-        return Err("File not found.".into());
+        return Err("The file does not exist.".into());
     }
     print_json(&info::inspect(&Tools::locate()?, file)?)?;
     Ok(ExitCode::SUCCESS)

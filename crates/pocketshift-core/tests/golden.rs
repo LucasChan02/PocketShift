@@ -1,5 +1,5 @@
-//! Regression tests against `fixtures/golden.json`, generated from the retired
-//! Python reference implementation (`media.py` at commit d96a532). The Rust core
+//! Regression tests against `fixtures/golden.json`. The fixtures began as output
+//! of the retired Python reference (`media.py` at commit d96a532). The Rust core
 //! is now the source of truth: when behaviour changes on purpose, update the
 //! affected fixture entries in the same commit.
 
@@ -15,6 +15,7 @@ use pocketshift_core::naming::output_stem;
 use pocketshift_core::plan::{Plan, Settings, Subtitle, plan_for, sidecar_subtitle};
 use pocketshift_core::probe::{FORMAT_WHITELIST, ProbeReport};
 use pocketshift_core::profile::{AUDIO_RATES, BFRAMES, REFS};
+use pocketshift_core::tracks::Choices;
 use pocketshift_core::validate::validate_report;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -76,6 +77,7 @@ impl Golden {
             settings,
             &self.caps[&case.caps],
             case.sidecar.clone(),
+            &Choices::default(),
         )
     }
 
@@ -87,8 +89,8 @@ impl Golden {
     }
 }
 
-/// The plan in the shape of Python's dataclass.
-fn python_shape(plan: &Plan) -> Value {
+/// The plan in the shape the fixtures store.
+fn fixture_shape(plan: &Plan) -> Value {
     let (subtitle, order, text, file) = match &plan.subtitle {
         Some(Subtitle::Text { stream, order }) => (Some(*stream), *order, true, None),
         Some(Subtitle::Bitmap { stream, order }) => (Some(*stream), *order, false, None),
@@ -111,7 +113,7 @@ fn python_shape(plan: &Plan) -> Value {
         "subtitle_order": order,
         "subtitle_text": text,
         "subtitle_file": file,
-        "source_size": [plan.source_size.0, plan.source_size.1],
+        "source_size": [plan.display_size.0, plan.display_size.1],
         "source_matrix": if plan.bt709_source { "bt709" } else { "" },
         "cover": plan.cover,
         "audio_rate": plan.audio_rate,
@@ -161,7 +163,7 @@ fn commands(context: &BuildContext, case: &Case, plan: &Plan) -> Value {
 }
 
 #[test]
-fn constants_match_python() {
+fn constants_match_fixtures() {
     let golden = golden();
     assert_eq!((REFS, BFRAMES), (golden.refs, golden.bframes));
     assert_eq!(FORMAT_WHITELIST, golden.formats);
@@ -169,7 +171,7 @@ fn constants_match_python() {
 }
 
 #[test]
-fn plans_and_argument_lists_match_python() {
+fn plans_and_argument_lists_match_fixtures() {
     let golden = golden();
     assert!(golden.cases.len() >= 80, "fixtures went missing");
     for case in &golden.cases {
@@ -182,11 +184,11 @@ fn plans_and_argument_lists_match_python() {
                 continue;
             }
         };
-        assert_eq!(expected.get("error"), None, "{name}: Python failed to plan");
+        assert_eq!(expected.get("error"), None, "{name}: expected an error");
 
-        let mut actual = python_shape(&plan);
+        let mut actual = fixture_shape(&plan);
         let mut wanted = expected["plan"].clone();
-        // Python writes a missing duration as the integer 0.
+        // A missing duration is stored as the integer 0.
         let seconds = |plan: &mut Value| plan["duration"].take().as_f64().unwrap();
         assert!(
             (seconds(&mut actual) - seconds(&mut wanted)).abs() < 1e-9,
@@ -216,7 +218,7 @@ fn plans_and_argument_lists_match_python() {
 }
 
 #[test]
-fn output_validation_matches_python() {
+fn output_validation_matches_fixtures() {
     let golden = golden();
     for check in &golden.validations {
         let case = golden.cases.iter().find(|c| c.name == check.plan).unwrap();
@@ -229,7 +231,7 @@ fn output_validation_matches_python() {
 }
 
 #[test]
-fn helpers_match_python() {
+fn helpers_match_fixtures() {
     let golden = golden();
     for (input, wanted) in &golden.names {
         assert_eq!(&output_stem(input), wanted, "{input:?}");
@@ -244,7 +246,7 @@ fn helpers_match_python() {
 }
 
 #[test]
-fn sps_parsing_matches_python() {
+fn sps_parsing_matches_fixtures() {
     for (name, dump, wanted) in golden().sps {
         let parsed = sps_from_dump(&dump);
         assert_eq!(parsed.is_some(), wanted.is_some(), "{name}");
@@ -261,7 +263,7 @@ fn sps_parsing_matches_python() {
 }
 
 #[test]
-fn sidecar_choice_matches_python() {
+fn sidecar_choice_matches_fixtures() {
     for (source, files, wanted) in golden().sidecars {
         let dir = tempfile::tempdir().unwrap();
         for file in &files {

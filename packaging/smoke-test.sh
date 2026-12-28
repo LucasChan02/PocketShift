@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a packaged pocketshift-cli: it must find the FFmpeg bundled with it and
-# convert a video (with a subtitle file) and a song.
+# convert a video (with a subtitle file), a song and the video's audio track.
 #
 #   packaging/smoke-test.sh <pocketshift-cli> <expected end of the ffmpeg path>
 set -euo pipefail
@@ -32,9 +32,11 @@ cd "$work"
 printf '1\n00:00:00,000 --> 00:00:01,000\nPocketShift\n' > clip.srt
 "$ffmpeg" -nostdin -v error -f lavfi -i sine=sample_rate=48000:duration=1 tone.flac
 
-"$cli" convert clip.mkv tone.flac -o out -q compact
+"$cli" convert -m video clip.mkv -o out -q compact
+# Audio mode takes music files and the audio track of a video.
+"$cli" convert -m audio tone.flac clip.mkv -o out -q compact
 find out -type f
-for pattern in '*.mp4' '*.thm' '*.mp3'; do
-    [[ -n "$(find out -type f -iname "$pattern")" ]] || fail "no $pattern was written"
+for file in VIDEO/clip.MP4 VIDEO/clip.THM MUSIC/tone.MP3 MUSIC/clip.MP3; do
+    [[ -f "out/$file" ]] || fail "$file was not written"
 done
 echo "smoke test OK"

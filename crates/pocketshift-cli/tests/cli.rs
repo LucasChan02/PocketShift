@@ -21,8 +21,14 @@ fn help_lists_the_commands() {
 
 #[test]
 fn convert_rejects_unknown_and_inconsistent_settings() {
-    let output = run(&["convert", "-q", "ultra", "x.mp4"]);
+    let output = run(&["convert", "-m", "video", "-q", "ultra", "x.mp4"]);
     assert_eq!(output.status.code(), Some(2));
+    // The mode is a choice the person makes; there is no automatic one.
+    assert_eq!(run(&["convert", "x.mp4"]).status.code(), Some(2));
+    assert_eq!(
+        run(&["convert", "-m", "auto", "x.mp4"]).status.code(),
+        Some(2)
+    );
     assert_eq!(run(&["convert"]).status.code(), Some(2));
 }
 
@@ -48,6 +54,8 @@ fn convert_scans_a_folder_and_reports_failures() {
     let out = dir.path().join("out");
     let output = run(&[
         "convert",
+        "-m",
+        "audio",
         input.to_str().unwrap(),
         "-o",
         out.to_str().unwrap(),
@@ -76,5 +84,58 @@ fn probe_reports_a_missing_file() {
     let missing = dir.path().join("nothing.mp4");
     let output = run(&["probe", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("File not found."));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("The file does not exist."));
+}
+
+#[test]
+fn one_subtitle_file_is_matched_across_a_series() {
+    if !run(&["doctor"]).status.success() {
+        eprintln!("skipped: FFmpeg with libx264 is not available");
+        return;
+    }
+    let tools = pocketshift_core::tools::Tools::locate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (input, subs) = (dir.path().join("in"), dir.path().join("subs"));
+    std::fs::create_dir(&input).unwrap();
+    std::fs::create_dir(&subs).unwrap();
+    for n in 1..=2 {
+        let made = Command::new(&tools.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=480x272:d=1",
+            ])
+            .args(["-c:v", "libx264", "-preset", "ultrafast"])
+            .arg(input.join(format!("Show - {n:02}.mkv")))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        std::fs::write(
+            subs.join(format!("Show.{n:02}.sc.srt")),
+            "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
+        )
+        .unwrap();
+    }
+    let out = dir.path().join("out");
+    let output = run(&[
+        "convert",
+        "-m",
+        "video",
+        input.join("Show - 01.mkv").to_str().unwrap(),
+        input.join("Show - 02.mkv").to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "-q",
+        "compact",
+        "--subtitle-file",
+        subs.join("Show.01.sc.srt").to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert_eq!(stdout.matches("with subtitles").count(), 2, "{stdout}");
+    assert!(!stdout.contains("No matching subtitle file"), "{stdout}");
 }

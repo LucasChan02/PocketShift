@@ -12,6 +12,7 @@ use pocketshift_core::encode::{CancelToken, Engine, thumbnail_path};
 use pocketshift_core::info::inspect;
 use pocketshift_core::plan::{Framing, Mode, Quality, Settings, Subtitle, SubtitleMode};
 use pocketshift_core::tools::Tools;
+use pocketshift_core::tracks::{Choices, SubtitleChoice};
 
 fn engine() -> Option<Engine> {
     let tools = Tools::locate().ok()?;
@@ -52,7 +53,7 @@ fn clip(engine: &Engine, path: &Path, size: &str, extra: &[&str]) {
 }
 
 fn settings(mode: Mode, quality: Quality) -> Settings {
-    Settings::new(mode, quality, Framing::Fit, SubtitleMode::Auto).unwrap()
+    Settings::new(mode, quality, Framing::Fit, SubtitleMode::Default).unwrap()
 }
 
 struct Output {
@@ -70,6 +71,7 @@ fn convert(engine: &Engine, file: &Path, settings: Settings, root: &Path) -> Out
         .convert(
             file,
             settings,
+            &Choices::default(),
             &destination,
             &mut |fraction| progress.push(fraction),
             &CancelToken::new(),
@@ -105,7 +107,7 @@ fn two_pass_video_with_subtitles_then_a_remux_of_the_result() {
     let first = convert(
         &engine,
         &source,
-        settings(Mode::Auto, Quality::Balanced),
+        settings(Mode::Video, Quality::Balanced),
         &out,
     );
     assert!(first.done.plan.two_pass());
@@ -131,7 +133,7 @@ fn two_pass_video_with_subtitles_then_a_remux_of_the_result() {
     let again = convert(
         &engine,
         &first.done.path,
-        settings(Mode::Auto, Quality::Best),
+        settings(Mode::Video, Quality::Best),
         &out,
     );
     assert!(again.done.plan.preserve_video);
@@ -211,7 +213,7 @@ fn hdr_video_is_tone_mapped() {
     let result = convert(
         &engine,
         &source,
-        settings(Mode::Auto, Quality::Best),
+        settings(Mode::Video, Quality::Best),
         dir.path(),
     );
     assert!(result.done.plan.hdr);
@@ -259,7 +261,7 @@ fn music_with_cover_art_copying_and_pcm() {
         ],
     );
 
-    let mp3 = convert(&engine, &source, settings(Mode::Auto, Quality::Best), &out);
+    let mp3 = convert(&engine, &source, settings(Mode::Audio, Quality::Best), &out);
     assert!(mp3.done.plan.cover.is_some() && !mp3.done.plan.preserved());
     assert_eq!(mp3.done.path, out.join("MUSIC").join("Song.MP3"));
     let info = inspect(&engine.tools, &mp3.done.path).unwrap();
@@ -270,7 +272,7 @@ fn music_with_cover_art_copying_and_pcm() {
     let copy = convert(
         &engine,
         &mp3.done.path,
-        settings(Mode::Auto, Quality::Best),
+        settings(Mode::Audio, Quality::Best),
         &out,
     );
     assert!(copy.done.plan.preserve_mp3);
@@ -295,7 +297,7 @@ fn music_with_cover_art_copying_and_pcm() {
     let m4a = convert(
         &engine,
         &m4a_source,
-        settings(Mode::Auto, Quality::Best),
+        settings(Mode::Audio, Quality::Best),
         &out,
     );
     assert!(m4a.done.plan.preserve_aac);
@@ -334,7 +336,8 @@ fn cancelling_stops_ffmpeg_and_leaves_nothing_behind() {
     let mut calls = 0;
     let result = engine.convert(
         &source,
-        settings(Mode::Auto, Quality::Best),
+        settings(Mode::Video, Quality::Best),
+        &Choices::default(),
         &destination,
         &mut |_| {
             calls += 1;
@@ -357,15 +360,153 @@ fn staging_locally_moves_the_pair_and_failures_are_reported() {
         root: dir.path().join("stick"),
         stage_locally: true,
     };
-    let settings = settings(Mode::Auto, Quality::Best);
+    let settings = settings(Mode::Video, Quality::Best);
     let cancel = CancelToken::new();
     let done = engine
-        .convert(&source, settings, &destination, &mut |_| {}, &cancel)
+        .convert(
+            &source,
+            settings,
+            &Choices::default(),
+            &destination,
+            &mut |_| {},
+            &cancel,
+        )
         .unwrap();
     assert!(done.path.is_file() && thumbnail_path(&done.path).is_file());
     assert_eq!(entries(&destination.root.join("VIDEO")).len(), 2);
 
     let missing: PathBuf = dir.path().join("missing.mp4");
-    let result = engine.convert(&missing, settings, &destination, &mut |_| {}, &cancel);
+    let result = engine.convert(
+        &missing,
+        settings,
+        &Choices::default(),
+        &destination,
+        &mut |_| {},
+        &cancel,
+    );
     assert!(matches!(result, Err(Error::FileNotFound)));
+}
+
+/// Bright pixels in the frame half a second in: subtitle text on black.
+fn lit_pixels(engine: &Engine, video: &Path) -> usize {
+    let output = Command::new(&engine.tools.ffmpeg)
+        .args(["-nostdin", "-v", "error", "-ss", "0.5", "-i"])
+        .arg(video)
+        .args(["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        .output()
+        .expect("ffmpeg starts");
+    assert_eq!(output.stdout.len(), 480 * 272);
+    output.stdout.iter().filter(|&&level| level > 180).count()
+}
+
+#[test]
+fn legacy_encoded_subtitles_stay_visible_in_fit_and_fill() {
+    let engine = require_engine!();
+    if !engine.context.caps.subtitles {
+        eprintln!("skipped: FFmpeg has no libass");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // 4:3, where cropping to fill the screen removes the bottom of the frame.
+    let source = dir.path().join("Old show - 01.mkv");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=640x480:r=30:d=1",
+            "-c:v",
+            "libx264",
+        ],
+    );
+    let srt = "1\n00:00:00,000 --> 00:00:01,000\n这是一个中文字幕 SUBTITLE\n";
+    let gbk = encoding_rs::GBK.encode(srt).0.into_owned();
+    assert!(std::str::from_utf8(&gbk).is_err());
+    fs::write(dir.path().join("Old show - 01.srt"), &gbk).unwrap();
+
+    for framing in [Framing::Fit, Framing::Fill] {
+        let out = dir.path().join(format!("{framing:?}"));
+        let settings =
+            Settings::new(Mode::Video, Quality::Best, framing, SubtitleMode::Default).unwrap();
+        let output = convert(&engine, &source, settings, &out);
+        assert!(output.done.plan.subtitled());
+        assert!(lit_pixels(&engine, &output.done.path) > 60, "{framing:?}");
+    }
+}
+
+#[test]
+fn a_chosen_audio_track_and_subtitle_track_are_used() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let subtitle = dir.path().join("lines.srt");
+    fs::write(&subtitle, SRT).unwrap();
+    let source = dir.path().join("two.mkv");
+    let subtitle_path = subtitle.to_str().unwrap();
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=640x360:r=30:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=cl=stereo:d=1",
+            "-i",
+            subtitle_path,
+            "-i",
+            subtitle_path,
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-map",
+            "3",
+            "-map",
+            "4",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "srt",
+            "-t",
+            "1",
+        ],
+    );
+    let tracks = engine.tracks(&source).unwrap();
+    assert_eq!((tracks.audio.len(), tracks.subtitles.len()), (2, 2));
+    let choices = Choices {
+        audio_track: Some(tracks.audio[1].stream),
+        subtitle: Some(SubtitleChoice::Track(tracks.subtitles[1].stream)),
+    };
+    let destination = Destination {
+        root: dir.path().join("out"),
+        stage_locally: false,
+    };
+    let done = engine
+        .convert(
+            &source,
+            settings(Mode::Video, Quality::Compact),
+            &choices,
+            &destination,
+            &mut |_| {},
+            &CancelToken::new(),
+        )
+        .unwrap();
+    assert_eq!(done.plan.audio, choices.audio_track);
+    assert!(matches!(
+        done.plan.subtitle,
+        Some(Subtitle::Text { order: 1, .. })
+    ));
 }

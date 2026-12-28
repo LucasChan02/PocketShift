@@ -18,11 +18,15 @@
 //! | [`encode`], [`validate`] | Running FFmpeg and checking the result |
 //! | [`publish`], [`convert`] | Naming and moving results; one file end to end |
 //! | [`scan`] | Collecting input files |
+//! | [`tracks`] | The audio and subtitle tracks to choose from |
+//! | [`series`] | Subtitle files, matched by episode |
+//! | [`charset`] | Converting subtitle files to UTF-8 |
 //! | [`naming`] | FAT-safe output names |
 //! | [`framerate`] | Mapping source frame rates to PSP cadences |
 //! | [`device`] | Finding mounted PSP storage |
 
 pub mod caps;
+pub mod charset;
 pub mod command;
 pub mod convert;
 pub mod device;
@@ -39,7 +43,9 @@ mod process;
 pub mod profile;
 pub mod publish;
 pub mod scan;
+pub mod series;
 pub mod tools;
+pub mod tracks;
 pub mod validate;
 
 pub use error::{Error, Result};

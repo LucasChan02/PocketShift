@@ -11,8 +11,9 @@ use std::thread;
 use std::time::Duration;
 
 use crate::caps::Capabilities;
+use crate::charset::utf8_subtitle;
 use crate::command::{BuildContext, Stage, command, default_threads, thumbnail_command};
-use crate::plan::Plan;
+use crate::plan::{Plan, Subtitle};
 use crate::probe::positive_number;
 use crate::tools::Tools;
 use crate::validate::validate;
@@ -86,6 +87,15 @@ impl Engine {
         cancel: &CancelToken,
     ) -> Result<()> {
         cancel.check()?;
+        // FFmpeg reads subtitle text as UTF-8; convert other encodings first.
+        let converted = tempfile::Builder::new()
+            .prefix("pocketshift-sub-")
+            .tempdir()?;
+        let mut plan = plan.clone();
+        if let Some(Subtitle::File(file)) = &plan.subtitle {
+            plan.subtitle = Some(Subtitle::File(utf8_subtitle(file, converted.path())?));
+        }
+        let plan = &plan;
         let mut run = |stage: Stage<'_>, offset: f64, scale: f64| {
             let args = command(&self.context, source, target, plan, stage)?;
             let share = Share { offset, scale };
@@ -231,7 +241,7 @@ fn failure(log: &[u8], hdr: bool) -> Error {
         .trim()
         .split(['\r', '\n'])
         .find(|line| !line.is_empty())
-        .unwrap_or("Check the input.");
+        .unwrap_or("Check the input file.");
     Error::EncodeFailed(detail.chars().take(250).collect())
 }
 
@@ -270,15 +280,15 @@ mod tests {
         let message = |log: &[u8], hdr| failure(log, hdr).to_string();
         assert_eq!(
             message(b"\n  bad input\r\nmore\n", false),
-            "Encoding failed. bad input"
+            "FFmpeg failed. bad input"
         );
-        assert_eq!(message(b"", false), "Encoding failed. Check the input.");
+        assert_eq!(message(b"", false), "FFmpeg failed. Check the input file.");
         assert_eq!(
             message("é".repeat(300).as_bytes(), false),
-            format!("Encoding failed. {}", "é".repeat(250))
+            format!("FFmpeg failed. {}", "é".repeat(250))
         );
-        assert!(message(b"No such filter: 'zscale'", true).contains("zscale and tonemap"));
-        assert!(message(b"No such filter: 'x'", false).starts_with("Encoding failed."));
+        assert!(message(b"No such filter: 'zscale'", true).contains("HDR"));
+        assert!(message(b"No such filter: 'x'", false).starts_with("FFmpeg failed."));
     }
 
     #[test]

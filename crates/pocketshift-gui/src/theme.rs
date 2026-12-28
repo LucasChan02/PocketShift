@@ -7,11 +7,6 @@ use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, color, overla
 
 /// The IBM Plex Sans family bundled with the app.
 pub const PLEX: Font = Font::with_name("IBM Plex Sans");
-/// Plex Light, for display headings.
-pub const LIGHT: Font = Font {
-    weight: Weight::Light,
-    ..PLEX
-};
 /// Plex SemiBold, for headings and emphasis.
 pub const SEMIBOLD: Font = Font {
     weight: Weight::Semibold,
@@ -50,7 +45,6 @@ pub mod token {
     pub const SUCCESS: Color = color!(0x42be65);
     pub const ERROR: Color = color!(0xfa4d56);
     pub const WARNING: Color = color!(0xf1c21b);
-    pub const INFO: Color = color!(0x4589ff);
     pub const MUSIC: Color = color!(0xbe95ff);
     pub const TAG_GRAY: Color = color!(0x525252);
     pub const TAG_TEXT: Color = color!(0xe0e0e0);
@@ -167,14 +161,6 @@ pub fn note(_: &Theme) -> container::Style {
     container::Style {
         background: Some(LAYER_02.into()),
         text_color: Some(TEXT_SECONDARY),
-        ..container::Style::default()
-    }
-}
-
-/// The blue bar at the start of a note.
-pub fn note_bar(_: &Theme) -> container::Style {
-    container::Style {
-        background: Some(INFO.into()),
         ..container::Style::default()
     }
 }

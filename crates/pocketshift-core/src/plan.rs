@@ -11,7 +11,8 @@ use crate::caps::Capabilities;
 use crate::framerate::FrameRate;
 use crate::probe::{ProbeReport, Stream, positive_number};
 use crate::profile::{self, VIDEO_LIMIT};
-use crate::{Error, Result, naming, scan, validate};
+use crate::tracks::{Choices, SubtitleChoice, default_subtitle, subtitle_tracks};
+use crate::{Error, Result, naming, series, validate};
 
 macro_rules! choices {
     ($(#[$doc:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
@@ -48,7 +49,7 @@ macro_rules! choices {
 
 choices!(
     /// Which kind of output to make.
-    Mode { Auto = "auto", Video = "video", Audio = "audio" }
+    Mode { Video = "video", Audio = "audio" }
 );
 choices!(
     /// Quality preset; see [`profile::preset`].
@@ -59,8 +60,8 @@ choices!(
     Framing { Fit = "fit", Fill = "fill" }
 );
 choices!(
-    /// Whether to burn in subtitles.
-    SubtitleMode { Auto = "auto", Off = "off" }
+    /// What to burn in when a file has no subtitle choice of its own.
+    SubtitleMode { Default = "default", Off = "off" }
 );
 
 /// The user's choices, already checked for consistency.
@@ -159,8 +160,14 @@ pub struct Plan {
     pub assume_primaries: bool,
     /// Subtitles to burn in.
     pub subtitle: Option<Subtitle>,
-    /// Width and height of the source picture, zero when unknown.
-    pub source_size: (u32, u32),
+    /// The subtitle is ASS or SSA, which places text itself.
+    pub styled_subtitle: bool,
+    /// Width and height as a player shows the source (after rotation and pixel
+    /// shape), zero when unknown.
+    pub display_size: (u32, u32),
+    /// Height to scale picture subtitles to, when their own shape is wrong
+    /// (DVD subtitles share the video's non-square pixels).
+    pub picture_subtitle_height: Option<u32>,
     /// Read the untagged source as BT.709, as HD video normally is.
     pub bt709_source: bool,
     /// Cover art stream to embed in music.
@@ -227,65 +234,42 @@ impl Plan {
     }
 }
 
-/// Finds `Movie.srt` or `Movie.en.ass` next to `Movie.mkv`. An exact stem wins
-/// over a suffixed one, then the first path in order.
+/// The best subtitle file beside `source`, as
+/// [`series::external_subtitles`] ranks them.
 pub fn sidecar_subtitle(source: &Path) -> Option<PathBuf> {
-    let source = scan::tidy(source);
-    let wanted = source.file_stem()?.to_owned();
-    let parent = source.parent()?;
-    let listed = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    };
-    std::fs::read_dir(listed)
-        .ok()?
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| {
-            let path = parent.join(entry.file_name());
-            let extension = path.extension()?.to_str()?.to_lowercase();
-            if !profile::SIDECAR_SUBTITLES.contains(&extension.as_str()) || !path.is_file() {
-                return None;
-            }
-            let stem = path.file_stem()?.to_str()?;
-            let wanted = wanted.to_str()?;
-            let exact = stem == wanted;
-            let tagged = stem
-                .rsplit_once('.')
-                .is_some_and(|(base, _)| base == wanted);
-            (exact || tagged).then_some((!exact, path))
-        })
-        .min_by(|a, b| (a.0, a.1.as_os_str()).cmp(&(b.0, b.1.as_os_str())))
-        .map(|(_, path)| path)
+    series::external_subtitles(source).into_iter().next()
 }
 
 /// Plans the conversion of a probed file called `name`.
 ///
 /// `sidecar` is a subtitle file found beside the input (see
-/// [`sidecar_subtitle`]); it is used only if no embedded track is chosen.
+/// [`sidecar_subtitle`]). `choices` override the default tracks.
 pub fn plan_for(
     report: &ProbeReport,
     name: &str,
     settings: Settings,
     caps: &Capabilities,
     sidecar: Option<PathBuf>,
+    choices: &Choices,
 ) -> Result<Plan> {
     let streams = &report.streams;
     let mut video = main_track(streams, "video");
-    let audio = main_track(streams, "audio");
+    let audio = match choices.audio_track {
+        Some(wanted) => Some(
+            streams
+                .iter()
+                .find(|s| s.index == wanted && s.codec_type.as_deref() == Some("audio"))
+                .ok_or(Error::TrackMissing)?,
+        ),
+        None => main_track(streams, "audio"),
+    };
     if settings.mode == Mode::Audio {
         video = None;
     }
     if settings.mode == Mode::Video && video.is_none() {
         return Err(Error::NoVideoTrack);
     }
-    let Some(primary) = video.or(audio) else {
-        return Err(if settings.mode == Mode::Audio {
-            Error::NoAudioTrack
-        } else {
-            Error::NoPlayableTracks
-        });
-    };
+    let primary = video.or(audio).ok_or(Error::NoAudioTrack)?;
 
     let container = &report.format;
     let mut duration = positive_number(primary.duration.as_deref());
@@ -312,13 +296,34 @@ pub fn plan_for(
         )
     });
 
-    // Burn the track a desktop player would show by default.
-    let subtitle = if video.is_some() && settings.subtitles == SubtitleMode::Auto {
-        default_subtitle(streams, caps)
-            .or_else(|| sidecar.filter(|_| caps.subtitles).map(Subtitle::File))
-    } else {
-        None
+    let subtitle = match video {
+        Some(_) => burned_subtitle(report, settings, caps, sidecar, choices)?,
+        None => None,
     };
+    let subtitle_codec = |stream: u32| {
+        streams
+            .iter()
+            .find(|s| s.index == stream)
+            .and_then(|s| s.codec_name.as_deref())
+    };
+    let styled_subtitle = match &subtitle {
+        Some(Subtitle::Text { stream, .. }) => {
+            matches!(subtitle_codec(*stream), Some("ass" | "ssa"))
+        }
+        Some(Subtitle::File(file)) => file
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ass") || e.eq_ignore_ascii_case("ssa")),
+        _ => false,
+    };
+    let display = video.map_or((0, 0), display_size);
+    let dvd_shaped = matches!(&subtitle, Some(Subtitle::Bitmap { stream, .. })
+        if subtitle_codec(*stream) == Some("dvd_subtitle"));
+    let anamorphic = video.is_some_and(|v| pixel_aspect(v) != 1.0);
+    let picture_subtitle_height = (dvd_shaped && anamorphic && display.0 > 0).then(|| {
+        let height = 480.0 * f64::from(display.1) / f64::from(display.0);
+        (height / 2.0).round() as u32 * 2
+    });
 
     // Never infer compatibility from the filename. Only skip compression for a
     // narrow subset of PSP-branded files with compatible track timings.
@@ -391,7 +396,9 @@ pub fn plan_for(
         assume_matrix: hdr && video.is_some_and(|v| untagged(&v.color_space)),
         assume_primaries: hdr && video.is_some_and(|v| untagged(&v.color_primaries)),
         subtitle,
-        source_size: video.map_or((0, 0), |v| (v.width.unwrap_or(0), v.height.unwrap_or(0))),
+        styled_subtitle,
+        display_size: display,
+        picture_subtitle_height,
         bt709_source: !hdr
             && video.is_some_and(|v| untagged(&v.color_space) && v.height.unwrap_or(0) >= 600),
         cover,
@@ -402,9 +409,34 @@ pub fn plan_for(
     })
 }
 
+/// Width of a source pixel over its height; 1 when unknown.
+fn pixel_aspect(video: &Stream) -> f64 {
+    video
+        .sample_aspect_ratio
+        .as_deref()
+        .and_then(|ratio| ratio.split_once(':'))
+        .and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?)))
+        .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+        .map_or(1.0, |(w, h)| w / h)
+}
+
+/// The picture size a player shows.
+fn display_size(video: &Stream) -> (u32, u32) {
+    let height = video.height.unwrap_or(0);
+    let width = (f64::from(video.width.unwrap_or(0)) * pixel_aspect(video)).round() as u32;
+    let quarter_turn = video
+        .rotation()
+        .is_some_and(|degrees| (degrees.abs() % 180.0 - 90.0).abs() < 1.0);
+    if quarter_turn {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
 /// The track of `kind` a player would pick: default first, then not a
 /// commentary, then the largest picture. Ties go to the earliest.
-fn main_track<'a>(streams: &'a [Stream], kind: &str) -> Option<&'a Stream> {
+pub(crate) fn main_track<'a>(streams: &'a [Stream], kind: &str) -> Option<&'a Stream> {
     let key = |s: &Stream| {
         (
             s.disposition.default != 0,
@@ -424,41 +456,37 @@ fn main_track<'a>(streams: &'a [Stream], kind: &str) -> Option<&'a Stream> {
         .reduce(|best, s| if key(s) > key(best) { s } else { best })
 }
 
-/// The first forced subtitle track, else the first default one, that this
-/// FFmpeg can draw.
-fn default_subtitle(streams: &[Stream], caps: &Capabilities) -> Option<Subtitle> {
-    let mut chosen: Option<(u8, Subtitle)> = None;
-    let subtitles = streams
-        .iter()
-        .filter(|s| s.codec_type.as_deref() == Some("subtitle"));
-    for (order, stream) in (0_u32..).zip(subtitles) {
-        let codec = stream.codec_name.as_deref().unwrap_or_default();
-        let index = stream.index;
-        let track = if profile::TEXT_SUBTITLES.contains(&codec) && caps.subtitles {
-            Subtitle::Text {
-                stream: index,
-                order,
-            }
-        } else if profile::BITMAP_SUBTITLES.contains(&codec) && caps.overlay {
-            Subtitle::Bitmap {
-                stream: index,
-                order,
-            }
-        } else {
-            continue;
-        };
-        let rank = if stream.disposition.forced != 0 {
-            2
-        } else if stream.disposition.default != 0 {
-            1
-        } else {
-            continue;
-        };
-        if chosen.as_ref().is_none_or(|(best, _)| rank > *best) {
-            chosen = Some((rank, track));
+/// The file's own choice, else what the settings ask for.
+fn burned_subtitle(
+    report: &ProbeReport,
+    settings: Settings,
+    caps: &Capabilities,
+    sidecar: Option<PathBuf>,
+    choices: &Choices,
+) -> Result<Option<Subtitle>> {
+    let tracks = subtitle_tracks(report, caps);
+    let choice = match &choices.subtitle {
+        Some(choice) => choice.clone(),
+        None if settings.subtitles == SubtitleMode::Off => SubtitleChoice::Off,
+        None => default_subtitle(&tracks, sidecar, caps),
+    };
+    Ok(match choice {
+        SubtitleChoice::Off => None,
+        SubtitleChoice::File(file) if caps.subtitles => Some(Subtitle::File(file)),
+        SubtitleChoice::File(_) => return Err(Error::MissingFeature("the subtitles filter")),
+        SubtitleChoice::Track(wanted) => {
+            let track = tracks
+                .iter()
+                .find(|t| t.stream == wanted)
+                .ok_or(Error::TrackMissing)?;
+            let (stream, order) = (track.stream, track.order);
+            Some(if track.picture {
+                Subtitle::Bitmap { stream, order }
+            } else {
+                Subtitle::Text { stream, order }
+            })
         }
-    }
-    chosen.map(|(_, track)| track)
+    })
 }
 
 #[cfg(test)]
@@ -468,7 +496,12 @@ mod tests {
     #[test]
     fn settings_are_validated() {
         assert!(matches!(
-            Settings::new(Mode::Auto, Quality::Pcm, Framing::Fit, SubtitleMode::Auto),
+            Settings::new(
+                Mode::Video,
+                Quality::Pcm,
+                Framing::Fit,
+                SubtitleMode::Default
+            ),
             Err(Error::PcmNeedsAudio)
         ));
         assert!(Settings::new(Mode::Audio, Quality::Pcm, Framing::Fit, SubtitleMode::Off).is_ok());
@@ -479,27 +512,6 @@ mod tests {
         for name in Quality::NAMES {
             assert_eq!(name.parse::<Quality>().unwrap().as_str(), *name);
         }
-        assert_eq!(Mode::default().as_str(), "auto");
-    }
-
-    #[test]
-    fn sidecar_prefers_the_exact_stem() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("Movie.mkv");
-        let add = |name: &str| std::fs::write(dir.path().join(name), b"").unwrap();
-        assert_eq!(sidecar_subtitle(&source), None);
-        add("Movie 2.srt");
-        add("Movie.txt");
-        add("Movie.en.ass");
-        add("Movie.de.srt");
-        assert_eq!(
-            sidecar_subtitle(&source),
-            Some(dir.path().join("Movie.de.srt"))
-        );
-        add("Movie.VTT");
-        assert_eq!(
-            sidecar_subtitle(&source),
-            Some(dir.path().join("Movie.VTT"))
-        );
+        assert!(matches!("auto".parse::<Mode>(), Err(Error::UnknownSetting)));
     }
 }

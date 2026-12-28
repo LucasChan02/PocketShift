@@ -8,6 +8,7 @@ use crate::encode::{CancelToken, Engine};
 use crate::plan::{Plan, Settings, plan_for, sidecar_subtitle};
 use crate::probe::probe;
 use crate::publish::{Transfer, move_file, publish, replace_file};
+use crate::tracks::{Choices, Tracks, tracks};
 use crate::{Error, Result};
 
 /// Where results go.
@@ -30,11 +31,20 @@ pub struct Converted {
 }
 
 impl Engine {
+    /// The audio and subtitle tracks `file` offers.
+    pub fn tracks(&self, file: &Path) -> Result<Tracks> {
+        if !file.is_file() {
+            return Err(Error::FileNotFound);
+        }
+        Ok(tracks(&probe(&self.tools, file)?, &self.context.caps))
+    }
+
     /// Probes, plans, encodes, validates and publishes `file`.
     pub fn convert(
         &self,
         file: &Path,
         settings: Settings,
+        choices: &Choices,
         destination: &Destination,
         progress: &mut dyn FnMut(f64),
         cancel: &CancelToken,
@@ -54,6 +64,7 @@ impl Engine {
             settings,
             &self.context.caps,
             sidecar_subtitle(file),
+            choices,
         )?;
         let folder = destination.root.join(plan.folder());
         fs::create_dir_all(&folder)?;

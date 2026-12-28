@@ -279,7 +279,7 @@ pub fn command(
     let mut args = base(ctx, &source);
     let title = format!("title={}", plan.title);
     let Some(video) = plan.video else {
-        let audio = plan.audio.ok_or(Error::NoPlayableTracks)?;
+        let audio = plan.audio.ok_or(Error::NoAudioTrack)?;
         args.pair("-map", format!("0:{audio}"));
         args.add(["-map_metadata", "0", "-map_chapters", "-1"]);
         args.pair("-metadata", title);

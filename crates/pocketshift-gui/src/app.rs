@@ -1,79 +1,38 @@
-//! Application state, messages and the Carbon-styled view.
+//! Application state and behaviour. The widgets are in `view.rs`.
 
-use std::fmt;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use iced::widget::{
-    Space, button, canvas, center, column, container, mouse_area, opaque, pick_list, progress_bar,
-    row, scrollable, stack, text,
-};
 use iced::window;
-use iced::{Alignment, Element, Event, Fill, Length, Padding, Subscription, Task, keyboard};
+use iced::{Event, Subscription, Task, keyboard};
+use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode};
-use pocketshift_core::profile;
+use pocketshift_core::series;
+use pocketshift_core::tracks::SubtitleChoice;
 
-use crate::art::{DashedBorder, Waves};
-use crate::icons::{self, Icon, icon};
 use crate::prefs::Prefs;
+use crate::queue::{FileInfo, Item, Made, Pick, Queue, Spread, State};
 use crate::system;
-use crate::theme::{self, LIGHT, SEMIBOLD, token};
 use crate::worker::{self, Job, Psp};
 
-const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "m4a", "m4b", "opus", "aac", "wav", "aiff", "aif", "oga", "wma", "ogg", "ape",
-    "ac3", "eac3", "mka", "wv", "dts", "dsf", "tak", "alac", "aifc", "amr", "tta", "caf", "weba",
-];
-
-// --- State ----------------------------------------------------------------------
-
-enum EngineState {
+pub enum EngineState {
     Checking,
     Ready(Engine),
     Offline(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum ItemState {
-    Queued,
-    Active,
-    Done { result: PathBuf, summary: String },
-    Failed(String),
-}
-
-struct Item {
-    id: u64,
-    path: PathBuf,
-    name: String,
-    size: u64,
-    audio_guess: bool,
-    folder: Option<&'static str>,
-    state: ItemState,
-    progress: f32,
-    /// Settings and destination the finished result was made with.
-    made_with: Option<(Settings, PathBuf)>,
-}
-
-impl Item {
-    fn is_audio(&self, mode: Mode) -> bool {
-        match self.folder {
-            Some(folder) => folder == "MUSIC",
-            None => mode == Mode::Audio || (mode == Mode::Auto && self.audio_guess),
-        }
-    }
-}
-
 /// Where results are written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Target {
+pub enum Target {
     Psp(Psp),
     Folder(PathBuf),
 }
 
 impl Target {
-    fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         match self {
             Self::Psp(psp) => &psp.root,
             Self::Folder(folder) => folder,
@@ -81,69 +40,68 @@ impl Target {
     }
 }
 
-impl fmt::Display for Target {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Psp(psp) => write!(
-                f,
-                "PSP at {} · {} free",
-                psp.root.display(),
-                bytes(psp.free)
-            ),
-            Self::Folder(folder) => {
-                write!(f, "Folder · {}", shorten(&folder.display().to_string(), 30))
-            }
+/// A short message above the main button, with an optional action.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub text: String,
+    pub action: Option<(&'static str, Box<Message>)>,
+}
+
+impl Notice {
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            action: None,
         }
+    }
+
+    fn with(mut self, label: &'static str, message: Message) -> Self {
+        self.action = Some((label, Box::new(message)));
+        self
     }
 }
 
-macro_rules! labelled {
-    ($name:ident($inner:ty) { $($variant:path => $label:literal),+ $(,)? }) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        struct $name($inner);
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(match self.0 { $($variant => $label),+ })
-            }
-        }
-    };
+/// A batch in progress.
+pub struct Run {
+    pub mode: Mode,
+    cancel: CancelToken,
+    /// The rows in the batch, with what each was asked to become.
+    pub rows: HashMap<u64, Made>,
 }
 
-labelled!(QualityChoice(Quality) {
-    Quality::Best => "Best quality",
-    Quality::High => "High quality",
-    Quality::Balanced => "Balanced",
-    Quality::Compact => "Compact",
-    Quality::Pcm => "PCM WAV · 16-bit stereo",
-});
-labelled!(FramingChoice(Framing) {
-    Framing::Fit => "Fit · Keep entire picture",
-    Framing::Fill => "Fill · Crop to screen",
-});
-labelled!(SubtitleChoice(SubtitleMode) {
-    SubtitleMode::Auto => "Burn in default or forced track",
-    SubtitleMode::Off => "Off",
-});
+/// What the subtitle list of a row offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubtitleValue {
+    Choice(SubtitleChoice),
+    Browse,
+}
 
 pub struct App {
-    engine: EngineState,
-    queue: Vec<Item>,
+    pub engine: EngineState,
+    /// The queue on screen.
+    pub mode: Mode,
+    pub video: Queue,
+    pub audio: Queue,
     next_id: u64,
-    mode: Mode,
-    quality: Quality,
-    framing: Framing,
-    subtitles: SubtitleMode,
-    folder: PathBuf,
-    target: Target,
-    psps: Vec<Psp>,
-    /// Set while a batch runs.
-    running: Option<CancelToken>,
-    dragging: bool,
-    guide: bool,
-    waves: Waves,
-    notice: Option<String>,
-    /// Window height, for the compact layout on short screens.
-    height: f32,
+    pub video_quality: Quality,
+    pub framing: Framing,
+    pub subtitles: SubtitleMode,
+    pub audio_quality: Quality,
+    pub folder: PathBuf,
+    pub target: Target,
+    /// The person picked the destination, so a new PSP must not replace it.
+    target_chosen: bool,
+    pub psps: Vec<Psp>,
+    pub running: Option<Run>,
+    /// The window closes when the running conversion has stopped.
+    closing: bool,
+    pub dragging: bool,
+    pub guide: bool,
+    pub notice: Option<Notice>,
+    /// Audio files refused by the video queue.
+    refused: Vec<PathBuf>,
+    /// Subtitle files added before their videos were read.
+    waiting_subtitles: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,7 +112,8 @@ pub enum Message {
     BrowseFiles,
     BrowseFolder,
     Picked(Vec<PathBuf>),
-    Added(Vec<PathBuf>),
+    Added(Mode, Vec<PathBuf>),
+    Probed(Mode, u64, Result<FileInfo, String>),
     FileHovered,
     FileDropped(PathBuf),
     HoverLeft,
@@ -163,69 +122,77 @@ pub enum Message {
     Reveal(u64),
     OpenDestination,
     SetMode(Mode),
-    SetQuality(QualityChoiceMsg),
-    SetFraming(FramingChoiceMsg),
-    SetSubtitles(SubtitleChoiceMsg),
-    SetTarget(TargetMsg),
+    SetQuality(Quality),
+    SetFraming(Framing),
+    SetSubtitles(SubtitleMode),
+    SetTarget(Target),
     ChooseFolder,
     FolderChosen(Option<PathBuf>),
     Reset,
+    PickSubtitle(u64, SubtitleValue),
+    SubtitleFileChosen(u64, Option<PathBuf>),
+    PickAudio(u64, u32),
+    ApplyToSeries(u64, Pick),
+    CopyToAudio(u64),
+    AddRefusedToAudio,
     StartOrStop,
     Worker(worker::Event),
     Guide(bool),
-    Resized(f32),
+    CloseRequested,
     /// Development aid: a capture of the window to save (see `main.rs`).
     Screenshot(window::Screenshot),
 }
 
-// Message payloads keep the private wrapper types out of the public enum.
-#[derive(Clone, Debug)]
-pub struct QualityChoiceMsg(Quality);
-#[derive(Clone, Debug)]
-pub struct FramingChoiceMsg(Framing);
-#[derive(Clone, Debug)]
-pub struct SubtitleChoiceMsg(SubtitleMode);
-#[derive(Clone, Debug)]
-pub struct TargetMsg(Target);
+fn episodes(count: usize) -> String {
+    match count {
+        1 => "1 episode".into(),
+        n => format!("{n} episodes"),
+    }
+}
 
 impl App {
-    pub fn new() -> (Self, Task<Message>) {
-        let prefs = Prefs::load();
-        let app = Self {
+    /// The state at launch, before anything is loaded.
+    fn with_prefs(prefs: Prefs) -> Self {
+        let quality = |text: &str| text.parse::<Quality>().unwrap_or_default();
+        let mut app = Self {
             engine: EngineState::Checking,
-            queue: Vec::new(),
-            next_id: 1,
             mode: prefs.mode.parse().unwrap_or_default(),
-            quality: prefs.quality.parse().unwrap_or_default(),
+            video: Queue::default(),
+            audio: Queue::default(),
+            next_id: 1,
+            video_quality: quality(&prefs.video_quality),
             framing: prefs.framing.parse().unwrap_or_default(),
             subtitles: prefs.subtitles.parse().unwrap_or_default(),
+            audio_quality: quality(&prefs.audio_quality),
             target: Target::Folder(prefs.folder.clone()),
+            target_chosen: false,
             folder: prefs.folder,
             psps: Vec::new(),
             running: None,
+            closing: false,
             dragging: false,
-            guide: false,
-            waves: Waves::default(),
+            guide: std::env::var_os("POCKETSHIFT_OPEN_GUIDE").is_some(),
             notice: None,
-            height: 900.0,
+            refused: Vec::new(),
+            waiting_subtitles: Vec::new(),
         };
-        let mut app = app;
-        if app.quality == Quality::Pcm && app.mode != Mode::Audio {
-            app.quality = Quality::Best;
+        if app.video_quality == Quality::Pcm {
+            app.video_quality = Quality::Best;
         }
-        app.guide = std::env::var_os("POCKETSHIFT_OPEN_GUIDE").is_some();
-        // Files given on the command line ("Open with", or dropped on the
-        // executable) start in the queue.
-        let opened: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        app
+    }
+
+    pub fn new() -> (Self, Task<Message>) {
+        let app = Self::with_prefs(Prefs::load());
         let mut tasks = vec![
             Task::perform(worker::start_engine(), Message::EngineChecked),
             Task::perform(worker::find_psps(), Message::DevicesFound),
         ];
+        // Files given on the command line ("Open with", or dropped on the
+        // executable) start in the queue on screen.
+        let opened: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if !opened.is_empty() {
-            tasks.push(Task::perform(
-                worker::expand(opened, app.target.root().to_path_buf()),
-                Message::Added,
-            ));
+            tasks.push(app.expand(opened));
         }
         if std::env::var_os("POCKETSHIFT_SCREENSHOT").is_some() {
             tasks.push(
@@ -246,56 +213,274 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        iced::event::listen_with(|event, _status, _window| match event {
+        let events = iced::event::listen_with(|event, _status, _window| match event {
             Event::Window(window::Event::FileHovered(_)) => Some(Message::FileHovered),
             Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
             Event::Window(window::Event::FilesHoveredLeft) => Some(Message::HoverLeft),
-            Event::Window(window::Event::Resized(size)) => Some(Message::Resized(size.height)),
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             }) => Some(Message::Guide(false)),
             _ => None,
+        });
+        Subscription::batch([
+            events,
+            window::close_requests().map(|_| Message::CloseRequested),
+        ])
+    }
+
+    pub fn queue(&self, mode: Mode) -> &Queue {
+        match mode {
+            Mode::Video => &self.video,
+            Mode::Audio => &self.audio,
+        }
+    }
+
+    fn queue_mut(&mut self, mode: Mode) -> &mut Queue {
+        match mode {
+            Mode::Video => &mut self.video,
+            Mode::Audio => &mut self.audio,
+        }
+    }
+
+    pub fn caps(&self) -> Capabilities {
+        match &self.engine {
+            EngineState::Ready(engine) => engine.context.caps,
+            _ => Capabilities::default(),
+        }
+    }
+
+    pub fn quality(&self, mode: Mode) -> Quality {
+        match mode {
+            Mode::Video => self.video_quality,
+            Mode::Audio => self.audio_quality,
+        }
+    }
+
+    /// The settings of one queue. Each queue keeps its own.
+    fn settings(&self, mode: Mode) -> Result<Settings, String> {
+        let (framing, subtitles) = match mode {
+            Mode::Video => (self.framing, self.subtitles),
+            Mode::Audio => (Framing::Fit, SubtitleMode::Off),
+        };
+        Settings::new(mode, self.quality(mode), framing, subtitles).map_err(|e| e.to_string())
+    }
+
+    /// What converting `item` now would ask for.
+    pub fn made(&self, mode: Mode, item: &Item) -> Option<Made> {
+        Some(Made {
+            settings: self.settings(mode).ok()?,
+            root: self.target.root().to_path_buf(),
+            choices: item.choices(mode, self.subtitles, &self.caps()),
         })
     }
 
-    fn settings(&self) -> Result<Settings, String> {
-        let framing = if self.mode == Mode::Video {
-            self.framing
-        } else {
-            Framing::Fit
-        };
-        let subtitles = if self.mode == Mode::Audio {
-            SubtitleMode::Off
-        } else {
-            self.subtitles
-        };
-        Settings::new(self.mode, self.quality, framing, subtitles).map_err(|e| e.to_string())
+    /// The rows the main button converts: those not done yet, or, when all are
+    /// done, those whose settings changed since.
+    pub fn pending(&self, mode: Mode) -> Vec<&Item> {
+        let items = &self.queue(mode).items;
+        let all_done = items.iter().all(Item::is_done);
+        items
+            .iter()
+            .filter(|item| match &item.state {
+                State::Done { made, .. } => {
+                    all_done && self.made(mode, item).is_some_and(|now| now != *made)
+                }
+                State::Reading => false,
+                _ => true,
+            })
+            .collect()
     }
 
     fn save_prefs(&self) {
         Prefs {
             mode: self.mode.as_str().into(),
-            quality: self.quality.as_str().into(),
+            video_quality: self.video_quality.as_str().into(),
             framing: self.framing.as_str().into(),
             subtitles: self.subtitles.as_str().into(),
+            audio_quality: self.audio_quality.as_str().into(),
             folder: self.folder.clone(),
         }
         .save();
     }
 
-    fn current(&self) -> Option<(Settings, PathBuf)> {
-        Some((self.settings().ok()?, self.target.root().to_path_buf()))
+    /// Expands folders off the UI thread, then adds to the queue on screen.
+    fn expand(&self, paths: Vec<PathBuf>) -> Task<Message> {
+        let mode = self.mode;
+        Task::perform(
+            worker::expand(paths, self.target.root().to_path_buf()),
+            move |paths| Message::Added(mode, paths),
+        )
+    }
+
+    fn add(&mut self, mode: Mode, paths: Vec<PathBuf>) -> Task<Message> {
+        let (subtitles, media): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| series::is_subtitle_file(path));
+        let mut added = Vec::new();
+        for path in media {
+            if self.queue(mode).contains(&path) {
+                continue;
+            }
+            let mut item = Item::new(self.next_id, path);
+            if let EngineState::Offline(_) = self.engine {
+                item.state = State::Failed("FFmpeg is not available.".into());
+            } else {
+                added.push((item.id, item.path.clone()));
+            }
+            self.queue_mut(mode).items.push(item);
+            self.next_id += 1;
+        }
+        if mode == Mode::Video {
+            self.waiting_subtitles.extend(subtitles);
+        } else if !subtitles.is_empty() {
+            self.notice = Some(Notice::new("Subtitle files apply to the Video queue only."));
+        }
+        self.place_subtitles();
+        match &self.engine {
+            // Rows added before the check ends are read when it does.
+            EngineState::Ready(engine) if !added.is_empty() => {
+                Task::run(worker::probe(engine.clone(), added), move |(id, info)| {
+                    Message::Probed(mode, id, info)
+                })
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Gives each waiting subtitle file to the video it is named for.
+    fn place_subtitles(&mut self) {
+        let reading = self
+            .video
+            .items
+            .iter()
+            .any(|item| item.state == State::Reading);
+        if reading || self.waiting_subtitles.is_empty() {
+            return;
+        }
+        let videos: Vec<PathBuf> = self
+            .video
+            .items
+            .iter()
+            .filter(|item| item.info.is_some())
+            .map(|item| item.path.clone())
+            .collect();
+        for file in std::mem::take(&mut self.waiting_subtitles) {
+            let anchor = series::anchor_for(&file, &videos)
+                .and_then(|path| self.video.items.iter().find(|item| &item.path == path))
+                .map(|item| item.id);
+            match anchor {
+                Some(id) => self.pick(id, Pick::Subtitle(SubtitleChoice::File(file))),
+                None => {
+                    self.notice = Some(Notice::new(
+                        "Add the video first. Then add its subtitle file.",
+                    ));
+                }
+            }
+        }
+    }
+
+    fn probed(&mut self, mode: Mode, id: u64, result: Result<FileInfo, String>) {
+        match result {
+            Err(error) => {
+                if let Some(item) = self.queue_mut(mode).get_mut(id) {
+                    item.state = State::Failed(error);
+                }
+            }
+            Ok(info) if mode == Mode::Video && info.tracks.video_size.is_none() => {
+                // One way only: video files can give audio, not the reverse.
+                if let Some(index) = self.video.items.iter().position(|item| item.id == id) {
+                    self.refused.push(self.video.items.remove(index).path);
+                    let count = self.refused.len();
+                    let text = if count == 1 {
+                        "1 file has no video. It is not in the Video queue.".to_owned()
+                    } else {
+                        format!("{count} files have no video. They are not in the Video queue.")
+                    };
+                    self.notice =
+                        Some(Notice::new(text).with("Add to Audio", Message::AddRefusedToAudio));
+                }
+            }
+            Ok(info) if info.tracks.audio.is_empty() && mode == Mode::Audio => {
+                if let Some(item) = self.audio.get_mut(id) {
+                    item.info = Some(info);
+                    item.state = State::Failed("This file has no audio track.".into());
+                }
+            }
+            Ok(info) => self.queue_mut(mode).read(id, info),
+        }
+        self.place_subtitles();
+    }
+
+    fn pick(&mut self, id: u64, pick: Pick) {
+        let mode = self.mode_of(id);
+        let spread = self.queue_mut(mode).pick(id, pick.clone());
+        self.report(id, pick, &spread);
+    }
+
+    fn report(&mut self, id: u64, pick: Pick, spread: &Spread) {
+        let missed = match spread.missed {
+            0 => String::new(),
+            n => format!(" No match for {}. Set those rows by hand.", episodes(n)),
+        };
+        self.notice = if spread.applied > 0 {
+            Some(Notice::new(format!(
+                "Also set for {}.{missed}",
+                episodes(spread.applied)
+            )))
+        } else if spread.missed > 0 {
+            Some(Notice::new(missed.trim_start().to_owned()))
+        } else if spread.available > 0 {
+            Some(
+                Notice::new("Changed for this file only.")
+                    .with("Apply to series", Message::ApplyToSeries(id, pick)),
+            )
+        } else {
+            None
+        };
+    }
+
+    fn mode_of(&self, id: u64) -> Mode {
+        if self.audio.get(id).is_some() {
+            Mode::Audio
+        } else {
+            Mode::Video
+        }
+    }
+
+    /// Whether the running batch includes this row, so it can't change.
+    pub fn locked(&self, id: u64) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|run| run.rows.contains_key(&id))
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::EngineChecked(result) => {
-                self.engine = match result {
-                    Ok(engine) => EngineState::Ready(engine),
-                    Err(error) => EngineState::Offline(error),
-                };
-            }
+            Message::EngineChecked(result) => match result {
+                Ok(engine) => {
+                    self.engine = EngineState::Ready(engine.clone());
+                    let tasks = [Mode::Video, Mode::Audio].map(|mode| {
+                        let waiting: Vec<(u64, PathBuf)> = self
+                            .queue(mode)
+                            .items
+                            .iter()
+                            .filter(|item| item.state == State::Reading)
+                            .map(|item| (item.id, item.path.clone()))
+                            .collect();
+                        Task::run(worker::probe(engine.clone(), waiting), move |(id, info)| {
+                            Message::Probed(mode, id, info)
+                        })
+                    });
+                    return Task::batch(tasks);
+                }
+                Err(error) => {
+                    for item in self.video.items.iter_mut().chain(&mut self.audio.items) {
+                        item.state = State::Failed("FFmpeg is not available.".into());
+                    }
+                    self.engine = EngineState::Offline(error);
+                }
+            },
             Message::DevicesFound(found) => {
                 let appeared = self.psps.is_empty() && found.len() == 1;
                 if let Target::Psp(current) = &self.target {
@@ -303,12 +488,17 @@ impl App {
                         Some(updated) => self.target = Target::Psp(updated.clone()),
                         None if self.running.is_none() => {
                             self.target = Target::Folder(self.folder.clone());
+                            self.target_chosen = false;
+                            self.notice = Some(Notice::new(
+                                "The PSP is disconnected. PocketShift now saves to the folder.",
+                            ));
                         }
                         None => {}
                     }
                 }
-                // Like Sony's device manager: a newly connected PSP becomes the destination.
-                if appeared && self.running.is_none() {
+                // A newly connected PSP becomes the destination, unless the
+                // person has already picked one.
+                if appeared && self.running.is_none() && !self.target_chosen {
                     self.target = Target::Psp(found[0].clone());
                 }
                 self.psps = found;
@@ -321,10 +511,14 @@ impl App {
                 return Task::perform(worker::find_psps(), Message::DevicesFound);
             }
             Message::BrowseFiles => {
+                let title = match self.mode {
+                    Mode::Video => "Add video files",
+                    Mode::Audio => "Add audio or video files",
+                };
                 return Task::perform(
-                    async {
+                    async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Add video or audio")
+                            .set_title(title)
                             .pick_files()
                             .await
                             .unwrap_or_default()
@@ -339,7 +533,7 @@ impl App {
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Add a folder of video or audio")
+                            .set_title("Add folders")
                             .pick_folders()
                             .await
                             .unwrap_or_default()
@@ -350,75 +544,69 @@ impl App {
                     Message::Picked,
                 );
             }
-            Message::Picked(paths) | Message::Added(paths) if paths.is_empty() => {}
-            Message::Picked(paths) => {
-                return Task::perform(
-                    worker::expand(paths, self.target.root().to_path_buf()),
-                    Message::Added,
-                );
+            Message::Picked(paths) if !paths.is_empty() => {
+                self.clear_notice();
+                return self.expand(paths);
             }
-            Message::Added(paths) => self.add(paths),
-            Message::FileHovered => self.dragging = self.running.is_none(),
+            Message::Picked(_) => {}
+            Message::Added(mode, paths) => return self.add(mode, paths),
+            Message::Probed(mode, id, result) => self.probed(mode, id, result),
+            Message::FileHovered => self.dragging = true,
             Message::HoverLeft => self.dragging = false,
             Message::FileDropped(path) => {
                 self.dragging = false;
-                if self.running.is_none() {
-                    return Task::perform(
-                        worker::expand(vec![path], self.target.root().to_path_buf()),
-                        Message::Added,
-                    );
-                }
+                return self.expand(vec![path]);
             }
             Message::Remove(id) => {
-                if self.running.is_none() {
-                    self.queue.retain(|item| item.id != id);
+                if !self.locked(id) {
+                    let mode = self.mode;
+                    self.queue_mut(mode).items.retain(|item| item.id != id);
                 }
             }
             Message::ClearAll => {
-                if self.running.is_none() {
-                    self.queue.clear();
-                    self.notice = None;
+                if self
+                    .running
+                    .as_ref()
+                    .is_none_or(|run| run.mode != self.mode)
+                {
+                    let mode = self.mode;
+                    self.queue_mut(mode).clear();
+                    self.clear_notice();
                 }
             }
             Message::Reveal(id) => {
                 if let Some(Item {
-                    state: ItemState::Done { result, .. },
+                    state: State::Done { result, .. },
                     ..
-                }) = self.queue.iter().find(|item| item.id == id)
+                }) = self.queue(self.mode).get(id)
                 {
                     system::reveal(result);
                 }
             }
-            Message::OpenDestination => {
-                let root = self.target.root();
-                let folder = ["VIDEO", "MUSIC"]
-                    .iter()
-                    .map(|name| root.join(name))
-                    .find(|path| path.is_dir())
-                    .map(|_| root.to_path_buf())
-                    .unwrap_or_else(|| root.to_path_buf());
-                system::open_folder(&folder);
-            }
+            Message::OpenDestination => system::open_folder(self.target.root()),
             Message::SetMode(mode) => {
                 self.mode = mode;
-                if mode != Mode::Audio && self.quality == Quality::Pcm {
-                    self.quality = Quality::Best;
+                self.save_prefs();
+            }
+            Message::SetQuality(quality) => {
+                match self.mode {
+                    Mode::Video => self.video_quality = quality,
+                    Mode::Audio => self.audio_quality = quality,
                 }
                 self.save_prefs();
             }
-            Message::SetQuality(QualityChoiceMsg(quality)) => {
-                self.quality = quality;
-                self.save_prefs();
-            }
-            Message::SetFraming(FramingChoiceMsg(framing)) => {
+            Message::SetFraming(framing) => {
                 self.framing = framing;
                 self.save_prefs();
             }
-            Message::SetSubtitles(SubtitleChoiceMsg(subtitles)) => {
+            Message::SetSubtitles(subtitles) => {
                 self.subtitles = subtitles;
                 self.save_prefs();
             }
-            Message::SetTarget(TargetMsg(target)) => self.target = target,
+            Message::SetTarget(target) => {
+                self.target = target;
+                self.target_chosen = true;
+            }
             Message::ChooseFolder => {
                 let start = self.folder.clone();
                 return Task::perform(
@@ -436,20 +624,95 @@ impl App {
             Message::FolderChosen(Some(folder)) => {
                 self.folder = folder.clone();
                 self.target = Target::Folder(folder);
+                self.target_chosen = true;
                 self.save_prefs();
             }
             Message::FolderChosen(None) => {}
             Message::Reset => {
-                self.mode = Mode::Auto;
-                self.quality = Quality::Best;
-                self.framing = Framing::Fit;
-                self.subtitles = SubtitleMode::Auto;
+                match self.mode {
+                    Mode::Video => {
+                        self.video_quality = Quality::Best;
+                        self.framing = Framing::Fit;
+                        self.subtitles = SubtitleMode::Default;
+                    }
+                    Mode::Audio => self.audio_quality = Quality::Best,
+                }
                 self.save_prefs();
             }
+            Message::PickSubtitle(id, SubtitleValue::Choice(choice)) => {
+                if !self.locked(id) {
+                    self.pick(id, Pick::Subtitle(choice));
+                }
+            }
+            Message::PickSubtitle(id, SubtitleValue::Browse) => {
+                let folder = self
+                    .video
+                    .get(id)
+                    .and_then(|item| item.path.parent().map(Path::to_path_buf))
+                    .unwrap_or_default();
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Select a subtitle file")
+                            .add_filter("Subtitles", &profile_extensions())
+                            .set_directory(folder)
+                            .pick_file()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    move |file| Message::SubtitleFileChosen(id, file),
+                );
+            }
+            Message::SubtitleFileChosen(id, Some(file)) => {
+                if !self.locked(id) {
+                    self.pick(id, Pick::Subtitle(SubtitleChoice::File(file)));
+                }
+            }
+            Message::SubtitleFileChosen(_, None) => {}
+            Message::PickAudio(id, stream) => {
+                if !self.locked(id) {
+                    self.pick(id, Pick::Audio(stream));
+                }
+            }
+            Message::ApplyToSeries(id, pick) => {
+                let mode = self.mode_of(id);
+                if self.running.as_ref().is_none_or(|run| run.mode != mode) {
+                    let spread = self.queue_mut(mode).apply_to_series(id, pick.clone());
+                    self.report(id, pick, &spread);
+                }
+            }
+            Message::CopyToAudio(id) => {
+                if let Some(path) = self.video.get(id).map(|item| item.path.clone()) {
+                    self.notice = Some(
+                        Notice::new("Added to the Audio queue.")
+                            .with("Show", Message::SetMode(Mode::Audio)),
+                    );
+                    return self.add(Mode::Audio, vec![path]);
+                }
+            }
+            Message::AddRefusedToAudio => {
+                let refused = std::mem::take(&mut self.refused);
+                self.clear_notice();
+                self.mode = Mode::Audio;
+                self.save_prefs();
+                return self.add(Mode::Audio, refused);
+            }
             Message::StartOrStop => return self.start_or_stop(),
-            Message::Worker(event) => self.on_worker(event),
+            Message::Worker(event) => return self.on_worker(event),
             Message::Guide(open) => self.guide = open,
-            Message::Resized(height) => self.height = height,
+            Message::CloseRequested => {
+                // Stop FFmpeg and remove temporary files before the window goes.
+                match &self.running {
+                    Some(run) => {
+                        run.cancel.cancel();
+                        self.closing = true;
+                        self.notice = Some(Notice::new(
+                            "Stopping the conversion. Then the window closes.",
+                        ));
+                    }
+                    None => return iced::exit(),
+                }
+            }
             Message::Screenshot(shot) => {
                 if let Some(path) = std::env::var_os("POCKETSHIFT_SCREENSHOT") {
                     save_png(&PathBuf::from(path), &shot);
@@ -460,90 +723,61 @@ impl App {
         Task::none()
     }
 
-    fn add(&mut self, paths: Vec<PathBuf>) {
-        if self.running.is_some() {
-            return;
-        }
-        for path in paths {
-            if self.queue.iter().any(|item| item.path == path) {
-                continue;
-            }
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            let audio_guess = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_lowercase().as_str()));
-            self.queue.push(Item {
-                id: self.next_id,
-                size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
-                path,
-                name,
-                audio_guess,
-                folder: None,
-                state: ItemState::Queued,
-                progress: 0.0,
-                made_with: None,
-            });
-            self.next_id += 1;
-        }
+    fn clear_notice(&mut self) {
         self.notice = None;
+        self.refused.clear();
     }
 
     fn start_or_stop(&mut self) -> Task<Message> {
-        if let Some(cancel) = &self.running {
-            cancel.cancel();
+        if let Some(run) = &self.running {
+            run.cancel.cancel();
             return Task::none();
         }
         let EngineState::Ready(engine) = &self.engine else {
             return Task::none();
         };
-        let settings = match self.settings() {
+        let engine = engine.clone();
+        let mode = self.mode;
+        let settings = match self.settings(mode) {
             Ok(settings) => settings,
             Err(error) => {
-                self.notice = Some(error);
+                self.notice = Some(Notice::new(error));
                 return Task::none();
             }
         };
         if let Target::Psp(psp) = &self.target
             && !self.psps.iter().any(|p| p.root == psp.root)
         {
-            self.notice =
-                Some("The PSP is no longer connected. Reconnect it or choose a folder.".into());
+            self.notice = Some(Notice::new(
+                "The PSP is disconnected. Connect it again, or select a folder.",
+            ));
             return Task::none();
         }
-        let current = self.current();
-        // Converting again with new settings or a new destination redoes
-        // finished files, as the web version did.
-        if self
-            .queue
-            .iter()
-            .all(|i| matches!(i.state, ItemState::Done { .. }))
-        {
-            for item in &mut self.queue {
-                if item.made_with != current {
-                    item.state = ItemState::Queued;
-                    item.folder = None;
-                }
-            }
-        }
-        let jobs: Vec<Job> = self
-            .queue
-            .iter_mut()
-            .filter(|item| !matches!(item.state, ItemState::Done { .. }))
-            .map(|item| {
-                item.state = ItemState::Queued;
-                item.progress = 0.0;
-                Job {
+        let batch: Vec<(Job, Made)> = self
+            .pending(mode)
+            .into_iter()
+            .filter_map(|item| {
+                let made = self.made(mode, item)?;
+                let job = Job {
                     id: item.id,
                     path: item.path.clone(),
-                }
+                    choices: made.choices.clone(),
+                };
+                Some((job, made))
             })
             .collect();
-        if jobs.is_empty() {
+        if batch.is_empty() {
             return Task::none();
+        }
+        let mut jobs = Vec::new();
+        let mut rows = HashMap::new();
+        for (job, made) in batch {
+            if let Some(item) = self.queue_mut(mode).get_mut(job.id) {
+                item.state = State::Queued;
+                item.progress = 0.0;
+            }
+            rows.insert(job.id, made);
+            jobs.push(job);
         }
         let destination = Destination {
             root: self.target.root().to_path_buf(),
@@ -551,28 +785,32 @@ impl App {
             stage_locally: matches!(self.target, Target::Psp(_)),
         };
         let cancel = CancelToken::new();
-        self.running = Some(cancel.clone());
-        self.notice = None;
+        self.running = Some(Run {
+            mode,
+            cancel: cancel.clone(),
+            rows,
+        });
+        self.clear_notice();
         Task::run(
-            worker::run(engine.clone(), jobs, settings, destination, cancel),
+            worker::run(engine, jobs, settings, destination, cancel),
             Message::Worker,
         )
     }
 
-    fn on_worker(&mut self, event: worker::Event) {
-        let current = self.current();
-        fn find(queue: &mut [Item], id: u64) -> Option<&mut Item> {
-            queue.iter_mut().find(|item| item.id == id)
-        }
+    fn on_worker(&mut self, event: worker::Event) -> Task<Message> {
+        let Some(run) = &self.running else {
+            return Task::none();
+        };
+        let mode = run.mode;
         match event {
             worker::Event::Started(id) => {
-                if let Some(item) = find(&mut self.queue, id) {
-                    item.state = ItemState::Active;
+                if let Some(item) = self.queue_mut(mode).get_mut(id) {
+                    item.state = State::Active;
                     item.progress = 0.0;
                 }
             }
             worker::Event::Progress(id, fraction) => {
-                if let Some(item) = find(&mut self.queue, id) {
+                if let Some(item) = self.queue_mut(mode).get_mut(id) {
                     item.progress = fraction;
                 }
             }
@@ -580,911 +818,73 @@ impl App {
                 id,
                 path,
                 folder,
-                bytes: size,
+                bytes,
                 preserved,
                 subtitled,
             } => {
-                if let Some(item) = find(&mut self.queue, id) {
+                let made = run.rows.get(&id).cloned();
+                if let (Some(item), Some(made)) = (self.queue_mut(mode).get_mut(id), made) {
                     let name = path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    let mut summary =
-                        String::from(if preserved { "Copied · " } else { "Ready · " });
+                    let mut summary = String::from(if preserved {
+                        "Copied without re-encoding · "
+                    } else {
+                        "Saved · "
+                    });
                     if subtitled {
-                        summary.push_str("Subtitled · ");
+                        summary.push_str("with subtitles · ");
                     }
-                    summary.push_str(&format!("{folder}/{name} · {}", bytes(size)));
-                    item.folder = Some(folder);
-                    item.state = ItemState::Done {
+                    summary.push_str(&format!("{folder}/{name} · {}", crate::view::bytes(bytes)));
+                    item.state = State::Done {
                         result: path,
                         summary,
+                        made,
                     };
-                    item.made_with = current;
                 }
             }
             worker::Event::Failed(id, error) => {
-                if let Some(item) = find(&mut self.queue, id) {
-                    item.state = ItemState::Failed(error);
+                if let Some(item) = self.queue_mut(mode).get_mut(id) {
+                    item.state = State::Failed(error);
                 }
             }
             worker::Event::Finished => {
-                let stopped = self.running.as_ref().is_some_and(CancelToken::is_cancelled);
-                for item in &mut self.queue {
-                    if item.state == ItemState::Active {
-                        item.state = ItemState::Queued;
+                let Some(run) = self.running.take() else {
+                    return Task::none();
+                };
+                if self.closing {
+                    return iced::exit();
+                }
+                let queue = self.queue_mut(run.mode);
+                for item in &mut queue.items {
+                    if item.state == State::Active {
+                        item.state = State::Queued;
                     }
                 }
-                self.running = None;
-                let done = self
-                    .queue
+                let saved = queue
+                    .items
                     .iter()
-                    .filter(|i| matches!(i.state, ItemState::Done { .. }))
+                    .filter(|item| item.is_done() && run.rows.contains_key(&item.id))
                     .count();
-                self.notice = Some(if stopped {
-                    "Conversion stopped. Finished files were kept.".into()
-                } else if let Target::Psp(_) = self.target {
-                    format!(
-                        "{done} of {} files are on the PSP. Eject it safely before unplugging.",
-                        self.queue.len()
-                    )
+                let text = if run.cancel.is_cancelled() {
+                    "Stopped. The finished files are kept.".to_owned()
                 } else {
-                    format!("{done} of {} files converted.", self.queue.len())
-                });
-            }
-        }
-    }
-
-    // --- View -------------------------------------------------------------------
-
-    pub fn view(&self) -> Element<'_, Message> {
-        // A desktop layout: the panels take the height left by the header,
-        // hero and footer, and scroll their own contents.
-        let page = column![
-            self.header(),
-            container(
-                column![self.hero(), self.panels(), self.footer()]
-                    .max_width(1120)
-                    .width(Fill)
-                    .height(Fill)
-            )
-            .padding(Padding::from([0, 64]))
-            .center_x(Fill)
-            .height(Fill),
-        ];
-        let body = container(page).style(theme::page).width(Fill).height(Fill);
-        if self.guide {
-            stack![body, self.guide_dialog()].into()
-        } else {
-            body.into()
-        }
-    }
-
-    fn header(&self) -> Element<'_, Message> {
-        let (status_icon, status_color, status_text) = match &self.engine {
-            EngineState::Checking => (Icon::Ready, token::WARNING, "Checking encoder…"),
-            EngineState::Ready(_) => (Icon::Ready, token::SUCCESS, "Encoder ready"),
-            EngineState::Offline(_) => (Icon::Ready, token::ERROR, "Encoder unavailable"),
-        };
-        let brand = row![icons::logo(), text("PocketShift").font(SEMIBOLD).size(16)]
-            .spacing(12)
-            .align_y(Alignment::Center);
-        let status = row![
-            icon(status_icon, 16.0, status_color),
-            text(status_text).size(12).color(token::TEXT_SECONDARY)
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        let guide = button(
-            container(
-                row![
-                    text("Transfer guide").size(14),
-                    icon(Icon::Book, 16.0, token::TEXT_PRIMARY)
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            )
-            .center_y(Fill),
-        )
-        .padding(Padding::from([0, 24]))
-        .height(47.0)
-        .style(theme::header_action)
-        .on_press(Message::Guide(true));
-        let bar = row![
-            brand,
-            Space::new().width(Fill),
-            status,
-            Space::new().width(24.0),
-            container(Space::new())
-                .width(1.0)
-                .height(47.0)
-                .style(theme::rule),
-            container(guide).align_y(Alignment::Center),
-        ]
-        .align_y(Alignment::Center)
-        .height(47.0);
-        column![
-            container(
-                container(bar)
-                    .max_width(1120 + 32)
-                    .padding(Padding::from([0, 16]))
-            )
-            .center_x(Fill)
-            .style(theme::header),
-            container(Space::new())
-                .width(Fill)
-                .height(1.0)
-                .style(theme::rule),
-        ]
-        .into()
-    }
-
-    fn hero(&self) -> Element<'_, Message> {
-        let intro = column![
-            text("PSP media converter")
-                .font(LIGHT)
-                .size(52)
-                .line_height(1.18),
-            text("Convert video and audio for your PlayStation Portable.")
-                .size(16)
-                .color(token::TEXT_SECONDARY),
-        ]
-        .spacing(12);
-        let content = row![intro, Space::new().width(Fill)]
-            .align_y(Alignment::Center)
-            .height(Fill);
-        container(stack![
-            canvas(&self.waves).width(Fill).height(Fill),
-            content,
-        ])
-        // Carbon's compact rule for short viewports.
-        .height(if self.height < 960.0 { 184.0 } else { 224.0 })
-        .width(Fill)
-        .into()
-    }
-
-    fn panels(&self) -> Element<'_, Message> {
-        row![
-            container(self.queue_panel()).width(Length::FillPortion(162)),
-            container(self.settings_panel()).width(Length::FillPortion(100)),
-        ]
-        .spacing(16)
-        .height(Fill)
-        .into()
-    }
-
-    fn heading<'a>(
-        glyph: Icon,
-        title: &'a str,
-        extra: Option<Element<'a, Message>>,
-        action: Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        let mut title_row = row![
-            icon(glyph, 20.0, token::TEXT_SECONDARY),
-            text(title).font(SEMIBOLD).size(18)
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
-        if let Some(extra) = extra {
-            title_row = title_row.push(extra);
-        }
-        column![
-            container(row![title_row, Space::new().width(Fill), action].align_y(Alignment::Center))
-                .padding(Padding {
-                    left: 24.0,
-                    right: 8.0,
-                    ..Padding::ZERO
-                })
-                .height(64.0)
-                .align_y(Alignment::Center),
-            container(Space::new())
-                .width(Fill)
-                .height(1.0)
-                .style(theme::rule),
-        ]
-        .into()
-    }
-
-    fn small_button<'a>(
-        label: &'a str,
-        glyph: Icon,
-        message: Option<Message>,
-        link: bool,
-    ) -> Element<'a, Message> {
-        let color = match (message.is_some(), link) {
-            (false, _) => token::TEXT_DISABLED,
-            (true, true) => token::LINK,
-            (true, false) => token::TEXT_PRIMARY,
-        };
-        let style = if link {
-            theme::ghost_link
-        } else {
-            theme::ghost
-        };
-        button(
-            row![text(label).size(14), icon(glyph, 16.0, color)]
-                .spacing(8)
-                .align_y(Alignment::Center),
-        )
-        .padding(Padding::from([7, 16]))
-        .style(style)
-        .on_press_maybe(message)
-        .into()
-    }
-
-    fn queue_panel(&self) -> Element<'_, Message> {
-        let idle = self.running.is_none();
-        let count = container(text(self.queue.len().to_string()).size(12))
-            .padding(Padding::from([2, 8]))
-            .style(theme::tag);
-        let clear = Self::small_button(
-            "Clear all",
-            Icon::Trash,
-            (idle && !self.queue.is_empty()).then_some(Message::ClearAll),
-            false,
-        );
-        let body: Element<'_, Message> = if self.queue.is_empty() {
-            self.drop_zone()
-        } else {
-            self.queue_list()
-        };
-        let panel = container(column![
-            Self::heading(Icon::List, "File queue", Some(count.into()), clear),
-            body
-        ])
-        .style(theme::tile)
-        .height(Fill);
-        if self.dragging {
-            container(panel)
-                .style(theme::drag_outline)
-                .padding(2)
-                .into()
-        } else {
-            panel.into()
-        }
-    }
-
-    fn drop_zone(&self) -> Element<'_, Message> {
-        let content = column![
-            icons::files_art(),
-            Space::new().height(24.0),
-            text("Drop your files here").size(24),
-            Space::new().height(8.0),
-            text("Add video or audio, including MKV, WebM and FLAC, or whole folders")
-                .size(14)
-                .color(token::TEXT_SECONDARY),
-            Space::new().height(24.0),
-            row![
-                button(
-                    row![
-                        text("Browse files").size(14),
-                        Space::new().width(32.0),
-                        icon(Icon::Plus, 16.0, token::TEXT_PRIMARY)
-                    ]
-                    .align_y(Alignment::Center)
-                )
-                .padding(Padding::from([15, 16]))
-                .style(theme::primary)
-                .on_press(Message::BrowseFiles),
-                button(
-                    row![
-                        text("Add folder").size(14),
-                        Space::new().width(32.0),
-                        icon(Icon::Folder, 16.0, token::TEXT_PRIMARY)
-                    ]
-                    .align_y(Alignment::Center)
-                )
-                .padding(Padding::from([14, 16]))
-                .style(theme::tertiary)
-                .on_press(Message::BrowseFolder),
-            ]
-            .spacing(16),
-        ]
-        .align_x(Alignment::Center);
-        let zone = button(center(content).padding(Padding::from([24, 12])))
-            .padding(0)
-            .width(Fill)
-            .height(Fill)
-            .style(theme::drop_zone(self.dragging))
-            .on_press(Message::BrowseFiles);
-        container(
-            stack![
-                zone,
-                canvas(DashedBorder {
-                    highlighted: self.dragging
-                })
-                .width(Fill)
-                .height(Fill),
-            ]
-            .height(Fill),
-        )
-        .padding(24)
-        .height(Fill)
-        .into()
-    }
-
-    fn queue_list(&self) -> Element<'_, Message> {
-        let idle = self.running.is_none();
-        let rows = self.queue.iter().map(|item| {
-            let audio = item.is_audio(self.mode);
-            let thumb = container(icon(
-                if audio { Icon::Audio } else { Icon::Video },
-                20.0,
-                if audio { token::MUSIC } else { token::LINK },
-            ))
-            .width(40.0)
-            .height(40.0)
-            .center_x(40.0)
-            .center_y(40.0)
-            .style(theme::thumb);
-            let (status, color) = match &item.state {
-                ItemState::Queued => (
-                    format!("{} · Queued", bytes(item.size)),
-                    token::TEXT_SECONDARY,
-                ),
-                ItemState::Active => (
-                    if item.progress > 0.0 {
-                        format!("Converting · {:.0}%", item.progress * 100.0)
-                    } else {
-                        "Reading tracks…".into()
-                    },
-                    token::TEXT_SECONDARY,
-                ),
-                ItemState::Done { summary, .. } => (summary.clone(), token::SUCCESS),
-                ItemState::Failed(error) => (error.clone(), token::TEXT_ERROR),
-            };
-            let mut info = column![
-                text(shorten(&item.name, 64))
-                    .font(SEMIBOLD)
-                    .size(14)
-                    .wrapping(text::Wrapping::None),
-                text(status).size(12).color(color),
-            ]
-            .spacing(4)
-            .width(Fill);
-            if item.state == ItemState::Active {
-                info = info.push(
-                    container(
-                        progress_bar(0.0..=1.0, item.progress)
-                            .girth(4.0)
-                            .style(theme::progress),
-                    )
-                    .padding(Padding {
-                        top: 4.0,
-                        ..Padding::ZERO
-                    }),
-                );
-            }
-            let mut line = row![thumb, info].spacing(12).align_y(Alignment::Center);
-            if matches!(item.state, ItemState::Done { .. }) {
-                line = line.push(
-                    button(icon(Icon::Folder, 16.0, token::TEXT_PRIMARY))
-                        .padding(12)
-                        .style(theme::icon_button(false))
-                        .on_press(Message::Reveal(item.id)),
-                );
-            }
-            line = line.push(
-                button(icon(
-                    Icon::Close,
-                    16.0,
-                    if idle {
-                        token::TEXT_PRIMARY
-                    } else {
-                        token::TEXT_DISABLED
-                    },
-                ))
-                .padding(12)
-                .style(theme::icon_button(true))
-                .on_press_maybe(idle.then_some(Message::Remove(item.id))),
-            );
-            column![
-                container(line).padding(Padding::from([16, 0])),
-                container(Space::new())
-                    .width(Fill)
-                    .height(1.0)
-                    .style(theme::rule),
-            ]
-            .into()
-        });
-        let list = scrollable(column(rows).padding(Padding {
-            right: 8.0,
-            ..Padding::ZERO
-        }))
-        .style(theme::scroll)
-        .height(Fill);
-
-        let total: u64 = self.queue.iter().map(|i| i.size).sum();
-        let done = self
-            .queue
-            .iter()
-            .filter(|i| matches!(i.state, ItemState::Done { .. }))
-            .count();
-        let failed = self
-            .queue
-            .iter()
-            .filter(|i| matches!(i.state, ItemState::Failed(_)))
-            .count();
-        let plural = if self.queue.len() == 1 {
-            "file"
-        } else {
-            "files"
-        };
-        let mut progress = format!("{done} of {} converted", self.queue.len());
-        if failed > 0 {
-            progress.push_str(&format!(" · {failed} failed"));
-        }
-        let add = |label, glyph, message| {
-            button(
-                row![
-                    text(label).size(14),
-                    Space::new().width(32.0),
-                    icon(
-                        glyph,
-                        16.0,
-                        if idle {
-                            token::TEXT_PRIMARY
-                        } else {
-                            token::TEXT_DISABLED
-                        }
-                    )
-                ]
-                .align_y(Alignment::Center),
-            )
-            .padding(Padding::from([10, 16]))
-            .style(theme::tertiary)
-            .on_press_maybe(idle.then_some(message))
-        };
-        column![
-            list,
-            Space::new().height(16.0),
-            row![
-                add("Add files", Icon::Plus, Message::BrowseFiles),
-                add("Add folder", Icon::Folder, Message::BrowseFolder)
-            ]
-            .spacing(16),
-            Space::new().height(16.0),
-            row![
-                text(format!("{} {plural} · {}", self.queue.len(), bytes(total)))
-                    .size(12)
-                    .color(token::TEXT_SECONDARY),
-                Space::new().width(Fill),
-                text(progress).size(12).color(token::TEXT_SECONDARY),
-            ],
-        ]
-        .padding(Padding {
-            top: 0.0,
-            right: 24.0,
-            bottom: 24.0,
-            left: 24.0,
-        })
-        .into()
-    }
-
-    fn field<'a>(label: &'a str, input: Element<'a, Message>) -> Element<'a, Message> {
-        column![
-            text(label).size(12).color(token::TEXT_SECONDARY),
-            Space::new().height(8.0),
-            input,
-            container(Space::new())
-                .width(Fill)
-                .height(1.0)
-                .style(|_: &iced::Theme| {
-                    container::Style {
-                        background: Some(token::BORDER_STRONG.into()),
-                        ..container::Style::default()
+                    let mut text = format!("Saved {saved} of {} files.", run.rows.len());
+                    if let Target::Psp(_) = self.target {
+                        text.push_str(" Eject the PSP safely before you remove the cable.");
                     }
-                }),
-        ]
-        .into()
-    }
-
-    fn select<'a, T>(
-        options: Vec<T>,
-        selected: T,
-        on_select: impl Fn(T) -> Message + 'a,
-        enabled: bool,
-    ) -> Element<'a, Message>
-    where
-        T: fmt::Display + Clone + PartialEq + 'a,
-    {
-        let list = pick_list(options, Some(selected), on_select)
-            .width(Fill)
-            .padding(Padding::from([11, 16]))
-            .text_size(14)
-            .style(theme::select)
-            .menu_style(theme::select_menu);
-        if enabled {
-            list.into()
-        } else {
-            // Iced pick lists can't be disabled; block input while converting.
-            container(opaque(list)).into()
-        }
-    }
-
-    fn settings_panel(&self) -> Element<'_, Message> {
-        let idle = self.running.is_none();
-        let reset = Self::small_button("Reset", Icon::Reset, idle.then_some(Message::Reset), true);
-
-        let segment = |mode: Mode, glyph: Icon, label: &'static str| {
-            let selected = self.mode == mode;
-            let color = if selected {
-                token::TEXT_INVERSE
-            } else if idle {
-                token::TEXT_SECONDARY
-            } else {
-                token::TEXT_DISABLED
-            };
-            button(
-                container(
-                    row![icon(glyph, 16.0, color), text(label).size(14)]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                )
-                .center(Fill),
-            )
-            .width(Fill)
-            .height(38.0)
-            .padding(Padding::from([0, 16]))
-            .style(theme::switch(selected))
-            .on_press_maybe(idle.then_some(Message::SetMode(mode)))
-        };
-        let modes = column![
-            text("Output type").size(12).color(token::TEXT_SECONDARY),
-            Space::new().height(8.0),
-            container(row![
-                segment(Mode::Auto, Icon::Auto, "Auto"),
-                segment(Mode::Video, Icon::Video, "Video"),
-                segment(Mode::Audio, Icon::Audio, "Audio"),
-            ])
-            .padding(1)
-            .style(theme::switcher(idle)),
-        ];
-
-        let mut qualities = vec![
-            Quality::Best,
-            Quality::High,
-            Quality::Balanced,
-            Quality::Compact,
-        ];
-        if self.mode == Mode::Audio {
-            qualities.push(Quality::Pcm);
-        }
-        let quality = Self::field(
-            "Quality preset",
-            Self::select(
-                qualities.into_iter().map(QualityChoice).collect(),
-                QualityChoice(self.quality),
-                |c: QualityChoice| Message::SetQuality(QualityChoiceMsg(c.0)),
-                idle,
-            ),
-        );
-        let mut controls = column![modes, quality].spacing(24);
-        if self.mode == Mode::Video {
-            controls = controls.push(Self::field(
-                "Video framing",
-                Self::select(
-                    vec![FramingChoice(Framing::Fit), FramingChoice(Framing::Fill)],
-                    FramingChoice(self.framing),
-                    |c: FramingChoice| Message::SetFraming(FramingChoiceMsg(c.0)),
-                    idle,
-                ),
-            ));
-        }
-        if self.mode != Mode::Audio {
-            controls = controls.push(Self::field(
-                "Subtitles",
-                Self::select(
-                    vec![
-                        SubtitleChoice(SubtitleMode::Auto),
-                        SubtitleChoice(SubtitleMode::Off),
-                    ],
-                    SubtitleChoice(self.subtitles),
-                    |c: SubtitleChoice| Message::SetSubtitles(SubtitleChoiceMsg(c.0)),
-                    idle,
-                ),
-            ));
-        }
-
-        let mut targets: Vec<Target> = self.psps.iter().cloned().map(Target::Psp).collect();
-        targets.push(Target::Folder(self.folder.clone()));
-        let destination = column![
-            text("Save to").size(12).color(token::TEXT_SECONDARY),
-            Space::new().height(8.0),
-            row![
-                column![
-                    Self::select(
-                        targets,
-                        self.target.clone(),
-                        |t: Target| Message::SetTarget(TargetMsg(t)),
-                        idle,
-                    ),
-                    container(Space::new())
-                        .width(Fill)
-                        .height(1.0)
-                        .style(|_: &iced::Theme| {
-                            container::Style {
-                                background: Some(token::BORDER_STRONG.into()),
-                                ..container::Style::default()
-                            }
-                        }),
-                ]
-                .width(Fill),
-                button(icon(
-                    Icon::Folder,
-                    16.0,
-                    if idle {
-                        token::TEXT_PRIMARY
-                    } else {
-                        token::TEXT_DISABLED
-                    }
-                ))
-                .padding(12)
-                .style(theme::ghost)
-                .on_press_maybe(idle.then_some(Message::ChooseFolder)),
-            ]
-            .align_y(Alignment::Start),
-        ];
-        controls = controls.push(destination);
-
-        // Output summary, as in the web version.
-        let preset = profile::preset(self.quality);
-        let best = self.quality == Quality::Best;
-        let aac = if best { 192 } else { 128 };
-        let rate = if best {
-            format!("Up to {} Mbps", preset.ceiling / 1000)
-        } else {
-            format!("{} kbps target", thousands(preset.video))
-        };
-        let audio_spec = match (self.mode, self.quality) {
-            (Mode::Video, _) => format!("AAC-LC · {aac} kbps · Stereo"),
-            (_, Quality::Pcm) => "WAV · 44.1 kHz · 16-bit".into(),
-            (_, Quality::Best) => "Copy or 320 kbps MP3".into(),
-            _ => format!("MP3 · {} kbps · Stereo", preset.mp3),
-        };
-        let hint = match (self.mode, self.quality) {
-            (Mode::Audio, Quality::Pcm) => {
-                "Uncompressed stereo uses about 635 MB per hour.".to_owned()
+                    text
+                };
+                self.notice = Some(Notice::new(text));
             }
-            (Mode::Audio, Quality::Best) => {
-                "Keeps compatible MP3 and AAC audio without re-encoding.".to_owned()
-            }
-            (Mode::Audio, _) => "Extracts or converts audio to 44.1 kHz stereo.".to_owned(),
-            _ => format!("{rate} video with {aac} kbps AAC-LC audio, plus a .THM thumbnail."),
-        };
-        let detail = |glyph, label: &'static str, value: String| {
-            column![
-                container(Space::new())
-                    .width(Fill)
-                    .height(1.0)
-                    .style(theme::rule),
-                container(
-                    row![
-                        icon(glyph, 16.0, token::TEXT_SECONDARY),
-                        text(label).size(14).color(token::TEXT_SECONDARY),
-                        Space::new().width(Fill),
-                        text(value).size(14),
-                    ]
-                    .spacing(12)
-                    .align_y(Alignment::Center)
-                )
-                .height(44.0)
-                .align_y(Alignment::Center),
-            ]
-        };
-        let mut details = column![];
-        if self.mode != Mode::Audio {
-            details = details.push(detail(
-                Icon::Video,
-                "Video",
-                "MP4 · H.264 · 480 × 272".into(),
-            ));
         }
-        details = details.push(detail(Icon::Audio, "Audio", audio_spec));
-        controls = controls
-            .push(column![details, text(hint).size(12).color(token::TEXT_SECONDARY)].spacing(8));
-        if let Some(notice) = &self.notice {
-            controls = controls.push(text(notice.as_str()).size(12).color(token::TEXT_SECONDARY));
-        }
-        if let EngineState::Offline(error) = &self.engine {
-            controls = controls.push(
-                container(text(format!("FFmpeg is unavailable. {error}")).size(12))
-                    .padding(Padding::from([12, 16]))
-                    .width(Fill)
-                    .style(theme::error_banner),
-            );
-        }
-
-        // Actions.
-        let ready = matches!(self.engine, EngineState::Ready(_));
-        let done = self
-            .queue
-            .iter()
-            .filter(|i| matches!(i.state, ItemState::Done { .. }))
-            .count();
-        let complete = !self.queue.is_empty() && done == self.queue.len();
-        let changed = complete && self.queue.iter().any(|i| i.made_with != self.current());
-        let failed = self
-            .queue
-            .iter()
-            .any(|i| matches!(i.state, ItemState::Failed(_)));
-        let fresh = self.queue.iter().any(|i| i.state == ItemState::Queued);
-        let (label, glyph, style): (
-            &str,
-            Icon,
-            fn(&iced::Theme, button::Status) -> button::Style,
-        ) = if !idle {
-            ("Stop conversion", Icon::Stop, theme::danger)
-        } else if changed {
-            ("Convert with new settings", Icon::Play, theme::primary)
-        } else if failed && !fresh {
-            ("Retry failed files", Icon::Play, theme::primary)
-        } else {
-            ("Start conversion", Icon::Play, theme::primary)
-        };
-        let can_start = ready && !self.queue.is_empty() && (!complete || changed);
-        let start_enabled = !idle || can_start;
-        let big = |label: &'static str, glyph, style, message: Option<Message>| {
-            let color = if message.is_some() {
-                token::TEXT_PRIMARY
-            } else {
-                token::TEXT_ON_COLOR_DISABLED
-            };
-            button(
-                container(
-                    row![
-                        text(label).size(14),
-                        Space::new().width(Fill),
-                        icon(glyph, 16.0, color)
-                    ]
-                    .align_y(Alignment::Center),
-                )
-                .center_y(Fill),
-            )
-            .width(Fill)
-            .height(56.0)
-            .padding(Padding::from([0, 24]))
-            .style(style)
-            .on_press_maybe(message)
-        };
-        let mut actions = row![];
-        if !(complete && !changed && idle) {
-            actions = actions.push(big(
-                label,
-                glyph,
-                style,
-                start_enabled.then_some(Message::StartOrStop),
-            ));
-        }
-        if done > 0 && idle {
-            let where_to = if matches!(self.target, Target::Psp(_)) {
-                "Open PSP storage"
-            } else {
-                "Open folder"
-            };
-            actions = actions.push(big(
-                where_to,
-                Icon::Folder,
-                if complete && !changed {
-                    theme::primary
-                } else {
-                    theme::secondary
-                },
-                Some(Message::OpenDestination),
-            ));
-        }
-
-        container(column![
-            Self::heading(Icon::Sliders, "Output settings", None, reset),
-            scrollable(container(controls).padding(24))
-                .style(theme::scroll)
-                .spacing(2)
-                .height(Fill),
-            actions,
-        ])
-        .style(theme::tile)
-        .height(Fill)
-        .into()
+        Task::none()
     }
+}
 
-    fn footer(&self) -> Element<'_, Message> {
-        let privacy = match &self.engine {
-            EngineState::Offline(_) => {
-                "Encoder unavailable. Reinstall PocketShift or add FFmpeg to PATH."
-            }
-            _ => "Files are processed locally on this computer.",
-        };
-        container(
-            row![
-                row![
-                    icon(Icon::Lock, 16.0, token::TEXT_HELPER),
-                    text(privacy).size(12).color(token::TEXT_HELPER)
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-                Space::new().width(Fill),
-                row![
-                    icon(Icon::Disk, 16.0, token::TEXT_HELPER),
-                    text("PSP firmware 6.61").size(12).color(token::TEXT_HELPER)
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            ]
-            .align_y(Alignment::Center),
-        )
-        .padding(Padding {
-            top: 16.0,
-            bottom: 32.0,
-            ..Padding::ZERO
-        })
-        .into()
-    }
-
-    fn guide_dialog(&self) -> Element<'_, Message> {
-        let step = |n: u8, title: &'static str, body: &'static str| {
-            row![
-                text(format!("{n}."))
-                    .font(SEMIBOLD)
-                    .size(14)
-                    .color(token::LINK)
-                    .width(20.0),
-                column![
-                    text(title).font(SEMIBOLD).size(14),
-                    text(body).size(14).color(token::TEXT_SECONDARY),
-                ]
-                .spacing(4)
-                .width(Fill),
-            ]
-            .spacing(8)
-        };
-        let dialog = container(
-            column![
-                container(
-                    row![
-                        text("Transfer guide").size(24),
-                        Space::new().width(Fill),
-                        button(icon(Icon::Close, 16.0, token::TEXT_PRIMARY))
-                            .padding(12)
-                            .style(theme::ghost)
-                            .on_press(Message::Guide(false)),
-                    ]
-                    .align_y(Alignment::Center)
-                )
-                .padding(Padding {
-                    left: 24.0,
-                    right: 8.0,
-                    top: 8.0,
-                    bottom: 0.0,
-                }),
-                column![
-                    step(1, "Choose where to save", "Pick a connected PSP under Save to and PocketShift writes straight to its Memory Stick or system storage. Otherwise pick a folder on this computer."),
-                    step(2, "Connect your PSP", "Use a USB data cable and choose Settings → USB Connection, or put the Memory Stick in a card reader."),
-                    step(3, "Copy folders saved on the computer", "Merge the VIDEO and MUSIC folders into the top level of the drive. Keep each video's same-named .THM thumbnail beside it, and keep existing files."),
-                    step(4, "Eject and play", "Safely eject the drive. Open Video or Music on your PSP and select Memory Stick or System Storage."),
-                ]
-                .spacing(16)
-                .padding(Padding::from([24, 32])),
-                container(
-                    row![
-                        container(Space::new()).width(3.0).height(Fill).style(theme::note_bar),
-                        container(
-                            text("Designed for PSP system software 6.61. Each output stays under 4 GiB. Keep videos shorter than 6 hours 30 minutes.")
-                                .size(14)
-                        )
-                        .padding(Padding::from([16, 24])),
-                    ]
-                    .height(Length::Shrink)
-                )
-                .style(theme::note),
-            ],
-        )
-        .width(500.0)
-        .style(theme::dialog);
-        opaque(
-            mouse_area(center(opaque(dialog)).style(theme::backdrop))
-                .on_press(Message::Guide(false)),
-        )
-    }
+fn profile_extensions() -> [&'static str; 4] {
+    pocketshift_core::profile::SIDECAR_SUBTITLES
 }
 
 /// Writes a window capture as PNG (development aid for documentation and
@@ -1505,61 +905,156 @@ fn save_png(path: &Path, shot: &window::Screenshot) {
     }
 }
 
-/// Decimal units, as Carbon's file uploader shows them.
-fn bytes(value: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = value as f64;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < units.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{value:.0} B")
-    } else {
-        format!("{value:.1} {}", units[unit])
-    }
-}
-
-fn thousands(value: i64) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Shortens long names in the middle, keeping the extension visible.
-fn shorten(name: &str, max: usize) -> String {
-    let chars: Vec<char> = name.chars().collect();
-    if chars.len() <= max {
-        return name.to_owned();
-    }
-    let tail = max / 3;
-    let head = max - tail - 1;
-    let mut out: String = chars[..head].iter().collect();
-    out.push('…');
-    out.extend(&chars[chars.len() - tail..]);
-    out
-}
-
 #[cfg(test)]
 mod tests {
+    //! The workflow rules, driven by messages. None of these saves settings.
+
     use super::*;
+    use pocketshift_core::tracks::{AudioTrack, SubtitleTrack, Tracks};
+
+    fn app() -> App {
+        App::with_prefs(Prefs {
+            folder: PathBuf::from("/out"),
+            ..Prefs::default()
+        })
+    }
+
+    fn info(video: bool) -> FileInfo {
+        let track = |order: u32, language: &str| SubtitleTrack {
+            stream: order + 2,
+            order,
+            language: Some(language.into()),
+            title: None,
+            codec: "ass".into(),
+            forced: false,
+            default: false,
+            picture: false,
+        };
+        FileInfo {
+            tracks: Tracks {
+                duration: 60.0,
+                video_size: video.then_some((1280, 720)),
+                audio: vec![AudioTrack {
+                    stream: 1,
+                    language: None,
+                    title: None,
+                    codec: "aac".into(),
+                    channels: 2,
+                }],
+                main_audio: Some(1),
+                subtitles: vec![track(0, "eng"), track(1, "chi")],
+            },
+            external: Vec::new(),
+        }
+    }
+
+    /// Adds files to a queue and reports what reading them found.
+    fn add(app: &mut App, mode: Mode, files: &[(&str, bool)]) {
+        let paths = files.iter().map(|(name, _)| PathBuf::from(name)).collect();
+        let _ = app.update(Message::Added(mode, paths));
+        for (name, video) in files {
+            let item = app.queue(mode).items.iter().find(|i| i.name == *name);
+            let id = item.expect("added").id;
+            let _ = app.update(Message::Probed(mode, id, Ok(info(*video))));
+        }
+    }
 
     #[test]
-    fn formats_sizes_and_names() {
-        assert_eq!(bytes(999), "999 B");
-        assert_eq!(bytes(1_500_000), "1.5 MB");
-        assert_eq!(thousands(1400), "1,400");
-        assert_eq!(thousands(384), "384");
-        let long = format!("{}.mkv", "a".repeat(100));
-        let short = shorten(&long, 30);
-        assert_eq!(short.chars().count(), 30);
-        assert!(short.ends_with(".mkv"));
+    fn video_refuses_audio_files_and_audio_takes_both() {
+        let mut app = app();
+        add(
+            &mut app,
+            Mode::Video,
+            &[("a.mkv", true), ("song.flac", false)],
+        );
+        assert_eq!(app.video.items.len(), 1);
+        assert!(app.notice.as_ref().is_some_and(|n| n.action.is_some()));
+        add(
+            &mut app,
+            Mode::Audio,
+            &[("a.mkv", true), ("song.flac", false)],
+        );
+        assert_eq!(app.audio.items.len(), 2);
+        assert!(app.audio.items.iter().all(|i| i.state == State::Queued));
+    }
+
+    #[test]
+    fn each_queue_keeps_its_own_settings() {
+        let mut app = app();
+        app.video_quality = Quality::Compact;
+        app.audio_quality = Quality::Pcm;
+        app.framing = Framing::Fill;
+        assert_eq!(
+            app.settings(Mode::Video).unwrap().quality(),
+            Quality::Compact
+        );
+        assert_eq!(app.settings(Mode::Video).unwrap().framing(), Framing::Fill);
+        assert_eq!(app.settings(Mode::Audio).unwrap().quality(), Quality::Pcm);
+        assert_eq!(
+            app.settings(Mode::Video).unwrap().quality(),
+            Quality::Compact
+        );
+    }
+
+    #[test]
+    fn a_subtitle_chosen_once_applies_to_the_series_until_changed_per_file() {
+        let mut app = app();
+        add(
+            &mut app,
+            Mode::Video,
+            &[("Show - 01.mkv", true), ("Show - 02.mkv", true)],
+        );
+        let chinese = SubtitleValue::Choice(SubtitleChoice::Track(3));
+        let _ = app.update(Message::PickSubtitle(1, chinese));
+        assert_eq!(app.video.items[1].subtitle, Some(SubtitleChoice::Track(3)));
+        assert!(
+            app.notice
+                .as_ref()
+                .is_some_and(|n| n.text.contains("1 episode"))
+        );
+
+        let off = SubtitleValue::Choice(SubtitleChoice::Off);
+        let _ = app.update(Message::PickSubtitle(2, off));
+        assert_eq!(app.video.items[0].subtitle, Some(SubtitleChoice::Track(3)));
+        let action = app.notice.as_ref().and_then(|n| n.action.clone()).unwrap();
+        let _ = app.update(*action.1);
+        assert_eq!(app.video.items[0].subtitle, Some(SubtitleChoice::Off));
+    }
+
+    #[test]
+    fn a_new_psp_is_selected_only_while_the_person_has_not_chosen() {
+        let psp = Psp {
+            root: PathBuf::from("/psp"),
+            free: 1,
+        };
+        let mut fresh = app();
+        let _ = fresh.update(Message::DevicesFound(vec![psp.clone()]));
+        assert_eq!(fresh.target, Target::Psp(psp.clone()));
+
+        let mut chosen = app();
+        let folder = Target::Folder(PathBuf::from("/out"));
+        let _ = chosen.update(Message::SetTarget(folder.clone()));
+        let _ = chosen.update(Message::DevicesFound(vec![psp]));
+        assert_eq!(chosen.target, folder);
+    }
+
+    #[test]
+    fn finished_files_are_converted_again_only_after_a_change() {
+        let mut app = app();
+        add(&mut app, Mode::Audio, &[("song.flac", false)]);
+        let made = app.made(Mode::Audio, &app.audio.items[0]).unwrap();
+        app.audio.items[0].state = State::Done {
+            result: PathBuf::from("/out/MUSIC/song.MP3"),
+            summary: String::new(),
+            made,
+        };
+        assert!(app.pending(Mode::Audio).is_empty());
+        app.video_quality = Quality::Compact;
+        assert!(
+            app.pending(Mode::Audio).is_empty(),
+            "video settings are separate"
+        );
+        app.audio_quality = Quality::Compact;
+        assert_eq!(app.pending(Mode::Audio).len(), 1);
     }
 }

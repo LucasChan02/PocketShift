@@ -8,8 +8,10 @@ mod app;
 mod art;
 mod icons;
 mod prefs;
+mod queue;
 mod system;
 mod theme;
+mod view;
 mod worker;
 
 use iced::{Size, window};
@@ -24,13 +26,14 @@ fn main() -> iced::Result {
         .title(app::App::title)
         .subscription(app::App::subscription)
         .theme(|_: &app::App| theme::theme())
-        .font(include_bytes!("../assets/fonts/IBMPlexSans-Light.ttf").as_slice())
         .font(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf").as_slice())
         .font(include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf").as_slice())
         .default_font(theme::PLEX)
         .window(window::Settings {
-            size: Size::new(1280.0, 900.0),
-            min_size: Some(Size::new(1080.0, 720.0)),
+            size: Size::new(1280.0, 860.0),
+            min_size: Some(Size::new(1080.0, 680.0)),
+            // A running conversion is stopped cleanly first (see app.rs).
+            exit_on_close_request: false,
             icon,
             // Matches StartupWMClass in pocketshift.desktop, so the desktop
             // shows the right icon and groups the window with its launcher.

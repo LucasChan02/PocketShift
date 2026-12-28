@@ -10,20 +10,23 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// The queue on screen: "video" or "audio".
     pub mode: String,
-    pub quality: String,
+    pub video_quality: String,
     pub framing: String,
     pub subtitles: String,
+    pub audio_quality: String,
     pub folder: PathBuf,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            mode: "auto".into(),
-            quality: "best".into(),
+            mode: "video".into(),
+            video_quality: "best".into(),
             framing: "fit".into(),
-            subtitles: "auto".into(),
+            subtitles: "default".into(),
+            audio_quality: "best".into(),
             folder: default_folder(),
         }
     }

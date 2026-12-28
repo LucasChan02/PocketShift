@@ -12,14 +12,19 @@ use futures::{Future, Stream};
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::Settings;
+use pocketshift_core::series::external_subtitles;
 use pocketshift_core::tools::Tools;
+use pocketshift_core::tracks::Choices;
 use pocketshift_core::{Error, device};
+
+use crate::queue::FileInfo;
 
 /// One file to convert.
 #[derive(Clone, Debug)]
 pub struct Job {
     pub id: u64,
     pub path: PathBuf,
+    pub choices: Choices,
 }
 
 /// Progress of a batch.
@@ -66,7 +71,14 @@ pub fn run(
                     send(Event::Progress(job.id, fraction as f32));
                 }
             };
-            match engine.convert(&job.path, settings, &destination, &mut progress, &cancel) {
+            match engine.convert(
+                &job.path,
+                settings,
+                &job.choices,
+                &destination,
+                &mut progress,
+                &cancel,
+            ) {
                 Ok(done) => send(Event::Done {
                     id: job.id,
                     bytes: std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0),
@@ -81,6 +93,33 @@ pub fn run(
             }
         }
         send(Event::Finished);
+    });
+    receiver
+}
+
+/// Reads the tracks and subtitle files of each row, one after another.
+pub fn probe(
+    engine: Engine,
+    rows: Vec<(u64, PathBuf)>,
+) -> impl Stream<Item = (u64, Result<FileInfo, String>)> {
+    let (sender, receiver) = mpsc::unbounded();
+    thread::spawn(move || {
+        for (id, path) in rows {
+            let info = engine
+                .tracks(&path)
+                .map(|tracks| FileInfo {
+                    external: match tracks.video_size {
+                        Some(_) => external_subtitles(&path),
+                        None => Vec::new(),
+                    },
+                    tracks,
+                })
+                .map_err(|error| error.to_string());
+            // The window has closed when nobody listens.
+            if sender.unbounded_send((id, info)).is_err() {
+                break;
+            }
+        }
     });
     receiver
 }
@@ -144,6 +183,7 @@ pub async fn expand(paths: Vec<PathBuf>, exclude_root: PathBuf) -> Vec<PathBuf> 
 mod tests {
     use super::*;
     use futures::StreamExt;
+    use pocketshift_core::plan::{Framing, Mode, Quality, SubtitleMode};
     use std::process::Command;
 
     /// Converts a real file through the background worker when FFmpeg exists.
@@ -168,10 +208,12 @@ mod tests {
             Job {
                 id: 1,
                 path: source,
+                choices: Choices::default(),
             },
             Job {
                 id: 2,
                 path: missing,
+                choices: Choices::default(),
             },
         ];
         let destination = Destination {
@@ -182,7 +224,7 @@ mod tests {
             run(
                 engine,
                 jobs,
-                Settings::default(),
+                Settings::new(Mode::Audio, Quality::Best, Framing::Fit, SubtitleMode::Off).unwrap(),
                 destination,
                 CancelToken::new(),
             )
@@ -211,6 +253,7 @@ mod tests {
         let jobs = vec![Job {
             id: 1,
             path: PathBuf::from("anything.mkv"),
+            choices: Choices::default(),
         }];
         let destination = Destination {
             root: std::env::temp_dir(),
