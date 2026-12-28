@@ -3,6 +3,7 @@
 //! No widgets here, so the rules for repeating a choice across a series can be
 //! tested on their own.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use pocketshift_core::caps::Capabilities;
@@ -212,6 +213,8 @@ pub struct Spread {
 pub struct Queue {
     pub items: Vec<Item>,
     rules: Vec<Rule>,
+    /// Rows in a running batch, which no choice may change.
+    pub frozen: HashSet<u64>,
 }
 
 impl Queue {
@@ -328,7 +331,7 @@ impl Queue {
         for item in &mut self.items {
             let locked = item.id == rule.anchor
                 || item.info.is_none()
-                || matches!(item.state, State::Active)
+                || self.frozen.contains(&item.id)
                 || (item.picked && !overwrite);
             if locked || !rule.covers(&item.path) {
                 continue;

@@ -102,6 +102,8 @@ pub struct App {
     refused: Vec<PathBuf>,
     /// Subtitle files added before their videos were read.
     waiting_subtitles: Vec<PathBuf>,
+    /// Files dropped a moment ago. The window reports them one at a time.
+    dropped: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +118,8 @@ pub enum Message {
     Probed(Mode, u64, Result<FileInfo, String>),
     FileHovered,
     FileDropped(PathBuf),
+    /// No more files are coming from this drop.
+    DropEnded,
     HoverLeft,
     Remove(u64),
     ClearAll,
@@ -175,6 +179,7 @@ impl App {
             notice: None,
             refused: Vec::new(),
             waiting_subtitles: Vec::new(),
+            dropped: Vec::new(),
         };
         if app.video_quality == Quality::Pcm {
             app.video_quality = Quality::Best;
@@ -555,7 +560,19 @@ impl App {
             Message::HoverLeft => self.dragging = false,
             Message::FileDropped(path) => {
                 self.dragging = false;
-                return self.expand(vec![path]);
+                // Take the whole drop as one batch, so that a subtitle file and
+                // its video are seen together.
+                self.dropped.push(path);
+                if self.dropped.len() == 1 {
+                    return Task::perform(
+                        worker::blocking(|| std::thread::sleep(Duration::from_millis(200))),
+                        |()| Message::DropEnded,
+                    );
+                }
+            }
+            Message::DropEnded => {
+                let dropped = std::mem::take(&mut self.dropped);
+                return self.expand(dropped);
             }
             Message::Remove(id) => {
                 if !self.locked(id) {
@@ -571,6 +588,9 @@ impl App {
                 {
                     let mode = self.mode;
                     self.queue_mut(mode).clear();
+                    if mode == Mode::Video {
+                        self.waiting_subtitles.clear();
+                    }
                     self.clear_notice();
                 }
             }
@@ -785,6 +805,7 @@ impl App {
             stage_locally: matches!(self.target, Target::Psp(_)),
         };
         let cancel = CancelToken::new();
+        self.queue_mut(mode).frozen = rows.keys().copied().collect();
         self.running = Some(Run {
             mode,
             cancel: cancel.clone(),
@@ -857,6 +878,7 @@ impl App {
                     return iced::exit();
                 }
                 let queue = self.queue_mut(run.mode);
+                queue.frozen.clear();
                 for item in &mut queue.items {
                     if item.state == State::Active {
                         item.state = State::Queued;
@@ -1019,6 +1041,18 @@ mod tests {
         let action = app.notice.as_ref().and_then(|n| n.action.clone()).unwrap();
         let _ = app.update(*action.1);
         assert_eq!(app.video.items[0].subtitle, Some(SubtitleChoice::Off));
+    }
+
+    #[test]
+    fn a_choice_made_during_a_run_leaves_the_batch_alone() {
+        let mut app = app();
+        add(&mut app, Mode::Video, &[("Show - 01.mkv", true)]);
+        app.video.frozen.insert(1);
+        add(&mut app, Mode::Video, &[("Show - 02.mkv", true)]);
+        let chinese = SubtitleValue::Choice(SubtitleChoice::Track(3));
+        let _ = app.update(Message::PickSubtitle(2, chinese));
+        assert_eq!(app.video.items[0].subtitle, None);
+        assert_eq!(app.video.items[1].subtitle, Some(SubtitleChoice::Track(3)));
     }
 
     #[test]
