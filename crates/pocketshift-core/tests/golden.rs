@@ -128,6 +128,20 @@ fn strings(args: Vec<std::ffi::OsString>) -> Vec<String> {
         .collect()
 }
 
+/// The fixtures were generated on Windows, where `\` in a file name is a path
+/// separator and so becomes `/`. Elsewhere it is an ordinary character, which
+/// the filtergraph escaping doubles twice. Map the Windows form to that.
+fn for_this_platform(wanted: &Value) -> Value {
+    if cfg!(windows) {
+        return wanted.clone();
+    }
+    match wanted {
+        Value::String(text) => Value::String(text.replace("back/slash", r"back\\\\slash")),
+        Value::Array(items) => Value::Array(items.iter().map(for_this_platform).collect()),
+        other => other.clone(),
+    }
+}
+
 fn commands(context: &BuildContext, case: &Case, plan: &Plan) -> Value {
     let target = PathBuf::from(format!("/out/pending{}", plan.extension()));
     let log = Path::new("/tmp/pass/x264");
@@ -186,7 +200,7 @@ fn plans_and_argument_lists_match_python() {
             (Some(built), Some(wanted)) => {
                 assert_eq!(built.len(), wanted.len(), "{name}: passes");
                 for (built, wanted) in built.iter().zip(wanted) {
-                    assert_eq!(built, wanted, "{name}: arguments");
+                    assert_eq!(built, &for_this_platform(wanted), "{name}: arguments");
                 }
             }
             _ => assert_eq!(built, expected["commands"], "{name}"),

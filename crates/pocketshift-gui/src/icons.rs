@@ -56,19 +56,12 @@ pub fn icon<'a>(icon: Icon, size: f32, color: Color) -> Svg<'a> {
 
 static LOGO: LazyLock<svg::Handle> =
     LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../assets/icon.svg")));
-static CONSOLE: LazyLock<svg::Handle> =
-    LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../assets/console.svg")));
 static FILES_ART: LazyLock<svg::Handle> =
     LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../assets/files-art.svg")));
 
 /// The PocketShift chevrons.
 pub fn logo<'a>() -> Svg<'a> {
     svg(LOGO.clone()).width(22).height(20)
-}
-
-/// The handheld console illustration of the hero.
-pub fn console<'a>() -> Svg<'a> {
-    svg(CONSOLE.clone())
 }
 
 /// The music-and-video illustration of the empty queue.

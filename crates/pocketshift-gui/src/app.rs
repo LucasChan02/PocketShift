@@ -9,9 +9,7 @@ use iced::widget::{
     row, scrollable, stack, text,
 };
 use iced::window;
-use iced::{
-    Alignment, Element, Event, Fill, Length, Padding, Radians, Subscription, Task, keyboard,
-};
+use iced::{Alignment, Element, Event, Fill, Length, Padding, Subscription, Task, keyboard};
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode};
@@ -732,19 +730,7 @@ impl App {
                 .color(token::TEXT_SECONDARY),
         ]
         .spacing(12);
-        let console = container(
-            icons::console()
-                .width(Fill)
-                .height(Fill)
-                .rotation(iced::Rotation::Floating(Radians(-6f32.to_radians()))),
-        )
-        .width(340.0)
-        .height(Fill)
-        .padding(Padding {
-            right: 36.0,
-            ..Padding::ZERO
-        });
-        let content = row![intro, Space::new().width(Fill), console]
+        let content = row![intro, Space::new().width(Fill)]
             .align_y(Alignment::Center)
             .height(Fill);
         container(stack![

@@ -152,6 +152,8 @@ jobs:
     name: Package macOS arm64
     runs-on: macos-15
     timeout-minutes: 360
+    # Best effort: macOS is not a priority platform, so it never fails the run.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - name: Restore FFmpeg

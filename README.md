@@ -13,7 +13,7 @@ Download the package for your system from the latest successful run of the **Pac
 | System | Package | Start |
 |---|---|---|
 | Windows 10/11 x64 | `PocketShift-windows-x64.zip` (and a setup program when available) | Extract the ZIP and run **PocketShift.exe**. |
-| macOS 11+ (Apple silicon) | `PocketShift-macos-arm64.dmg` | Drag **PocketShift** to Applications. The app isn't notarized yet. On the first launch, macOS blocks it: open **System Settings → Privacy & Security** and select **Open Anyway** (on macOS 14 and earlier, Control-click the app and choose **Open**). |
+| macOS 11+ (Apple silicon, best effort) | `PocketShift-macos-arm64.dmg` | Drag **PocketShift** to Applications. The app isn't notarized yet. On the first launch, macOS blocks it: open **System Settings → Privacy & Security** and select **Open Anyway** (on macOS 14 and earlier, Control-click the app and choose **Open**). |
 | Linux x64 | `PocketShift-linux-x64.tar.gz` | Extract and run `./PocketShift`. `pocketshift.desktop` and an icon are included for menu integration. |
 
 ## Convert and transfer

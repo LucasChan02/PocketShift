@@ -25,7 +25,7 @@ impl<Message> canvas::Program<Message> for Waves {
     ) -> Vec<Geometry> {
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let size = frame.size();
-            // A soft blue glow under the console, standing in for the CSS
+            // A soft blue glow behind the waves, standing in for the CSS
             // radial gradient.
             for step in 0..12 {
                 let t = step as f32 / 12.0;
