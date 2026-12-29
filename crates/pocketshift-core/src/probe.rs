@@ -1,6 +1,5 @@
 //! Reading media with ffprobe.
 //!
-//! Ports `probe()`, `seconds()` and the input restrictions from `media.py`.
 //! Inputs are limited to the `file` protocol and to self-contained formats, so
 //! a crafted file cannot make ffprobe open the network or other local files
 //! through a playlist or manifest.
@@ -17,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::tools::Tools;
 use crate::{Error, Result, process};
 
-/// Demuxers ffprobe may use. Keep identical to `FORMATS` in `media.py`.
+/// Demuxers ffprobe may use.
 ///
 /// No manifests, concat files, network streams, devices, or image sequences.
 pub const FORMAT_WHITELIST: &str = concat!(
@@ -137,7 +136,7 @@ pub struct SideData {
     pub rotation: Option<f64>,
 }
 
-/// A finite number greater than zero, or zero. Ports `seconds()`.
+/// A finite number greater than zero, or zero.
 pub fn positive_number(value: Option<&str>) -> f64 {
     value
         .and_then(|text| text.trim().parse::<f64>().ok())
@@ -222,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn positive_number_matches_python_seconds() {
+    fn positive_number_rejects_the_unusable() {
         assert_eq!(positive_number(Some("12.5")), 12.5);
         for bad in ["0", "-1", "inf", "nan", "N/A", ""] {
             assert_eq!(positive_number(Some(bad)), 0.0, "{bad}");

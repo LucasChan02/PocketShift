@@ -1,0 +1,365 @@
+//! The panel beside the queue: what to make, where to save it, and the main
+//! button.
+
+use iced::widget::{Space, button, column, container, progress_bar, row, scrollable};
+use iced::{Alignment, Element, Fill, Length, Padding};
+use pocketshift_core::plan::{Framing, Mode, Quality, SubtitleFont, SubtitleMode, SubtitleSize};
+
+use super::{ButtonStyle, Entry, bytes, rule, shorten};
+use crate::app::{App, EngineState, Message, Target};
+use crate::i18n::Lang;
+use crate::icons::{Icon, icon};
+use crate::queue::{Item, State};
+use crate::theme::{self, token};
+
+fn quality_label(lang: Lang, mode: Mode, quality: Quality) -> String {
+    let (best, high, balanced, compact) = match lang {
+        Lang::En => ("Best (up to 4 Mbps)", "High", "Balanced", "Compact"),
+        Lang::ZhTw => ("最佳（最高 4 Mbps）", "高", "均衡", "精簡"),
+        Lang::ZhCn => ("最佳（最高 4 Mbps）", "高", "均衡", "精简"),
+        Lang::Ja => ("最高（最大 4 Mbps）", "高", "標準", "軽量"),
+    };
+    let copy = match lang {
+        Lang::En => "Best (copy, or MP3 320 kbps)",
+        Lang::ZhTw => "最佳（直接複製或 MP3 320 kbps）",
+        Lang::ZhCn => "最佳（直接复制或 MP3 320 kbps）",
+        Lang::Ja => "最高（コピーまたは MP3 320 kbps）",
+    };
+    let wav = match lang {
+        Lang::En => "WAV 16-bit (not compressed)",
+        Lang::ZhTw => "WAV 16-bit（未壓縮）",
+        Lang::ZhCn => "WAV 16-bit（未压缩）",
+        Lang::Ja => "WAV 16-bit（非圧縮）",
+    };
+    match (mode, quality) {
+        (Mode::Video, Quality::Best) => best.into(),
+        (Mode::Video, Quality::High) => format!("{high} (1,400 kbps)"),
+        (Mode::Video, Quality::Balanced) => format!("{balanced} (768 kbps)"),
+        (Mode::Video, _) => format!("{compact} (384 kbps)"),
+        (Mode::Audio, Quality::Best) => copy.into(),
+        (Mode::Audio, Quality::High) => "MP3 256 kbps".into(),
+        (Mode::Audio, Quality::Balanced) => "MP3 192 kbps".into(),
+        (Mode::Audio, Quality::Compact) => "MP3 128 kbps".into(),
+        (Mode::Audio, Quality::Pcm) => wav.into(),
+    }
+}
+
+impl App {
+    fn section<'a>(
+        &self,
+        title: &'a str,
+        content: iced::widget::Column<'a, Message>,
+    ) -> Element<'a, Message> {
+        column![
+            column![self.strong(title).size(14), content.spacing(12)]
+                .spacing(12)
+                .padding(16),
+            rule(),
+        ]
+        .into()
+    }
+
+    pub(super) fn output_panel(&self) -> Element<'_, Message> {
+        let lang = self.lang;
+        let mode = self.mode;
+        let idle = self.running.is_none();
+        let reset = self.labelled_button(
+            lang.reset(),
+            Icon::Reset,
+            if idle {
+                token::LINK
+            } else {
+                token::TEXT_DISABLED
+            },
+            theme::ghost_link,
+            idle.then_some(Message::Reset),
+        );
+
+        let mut qualities = vec![
+            Quality::Best,
+            Quality::High,
+            Quality::Balanced,
+            Quality::Compact,
+        ];
+        if mode == Mode::Audio {
+            qualities.push(Quality::Pcm);
+        }
+        let entry = |quality| Entry::new(quality, quality_label(lang, mode, quality));
+        let quality = self.select(
+            qualities.into_iter().map(entry).collect(),
+            entry(self.quality(mode)),
+            Message::SetQuality,
+            idle,
+            14.0,
+        );
+
+        let mut sections = column![];
+        match mode {
+            Mode::Video => {
+                let picture = self.choose(
+                    &[Framing::Fit, Framing::Fill],
+                    self.framing,
+                    |framing| match framing {
+                        Framing::Fit => lang.fit(),
+                        Framing::Fill => lang.fill(),
+                    },
+                    Message::SetFraming,
+                    idle,
+                );
+                sections = sections.push(self.section(
+                    lang.video(),
+                    column![
+                        self.field(lang.video_quality(), quality),
+                        self.field(lang.picture(), picture),
+                    ],
+                ));
+                sections = sections.push(self.subtitle_section(idle));
+            }
+            Mode::Audio => {
+                sections = sections.push(self.section(
+                    lang.audio(),
+                    column![self.field(lang.audio_format(), quality)],
+                ));
+            }
+        }
+        sections = sections.push(self.destination_section(idle));
+        if let EngineState::Offline(failure) = &self.engine {
+            sections = sections.push(
+                container(self.body(lang.error(&failure.0)).size(12))
+                    .padding(Padding::from([12, 16]))
+                    .width(Fill)
+                    .style(theme::error_banner),
+            );
+        }
+
+        container(column![
+            self.panel_heading(Icon::Sliders, lang.output(), reset),
+            scrollable(sections).style(theme::scroll).height(Fill),
+            self.status_area(),
+        ])
+        .style(theme::tile)
+        .height(Fill)
+        .into()
+    }
+
+    fn subtitle_section(&self, idle: bool) -> Element<'_, Message> {
+        let lang = self.lang;
+        let policy = self.choose(
+            &[SubtitleMode::Default, SubtitleMode::Off],
+            self.subtitles,
+            |mode| match mode {
+                SubtitleMode::Default => lang.burn_when_available(),
+                SubtitleMode::Off => lang.no_subtitles(),
+            },
+            Message::SetSubtitles,
+            idle,
+        );
+        let size = self.choose(
+            &[
+                SubtitleSize::Small,
+                SubtitleSize::Normal,
+                SubtitleSize::Large,
+            ],
+            self.subtitle_size,
+            |size| match size {
+                SubtitleSize::Small => lang.small(),
+                SubtitleSize::Normal => lang.normal(),
+                SubtitleSize::Large => lang.large(),
+            },
+            Message::SetSubtitleSize,
+            idle,
+        );
+        let font = self.choose(
+            &[SubtitleFont::Tc, SubtitleFont::Sc, SubtitleFont::Jp],
+            self.subtitle_font,
+            |font| match font {
+                SubtitleFont::Tc => "Noto Sans TC",
+                SubtitleFont::Sc => "Noto Sans SC",
+                SubtitleFont::Jp => "Noto Sans JP",
+            },
+            Message::SetSubtitleFont,
+            idle,
+        );
+        self.section(
+            lang.subtitles(),
+            column![
+                column![policy, self.hint(lang.subtitle_order())].spacing(6),
+                row![
+                    self.field(lang.size(), size).width(Length::FillPortion(2)),
+                    self.field(lang.font(), font).width(Length::FillPortion(3)),
+                ]
+                .spacing(12),
+                self.hint(lang.font_hint()),
+            ],
+        )
+    }
+
+    fn destination_section(&self, idle: bool) -> Element<'_, Message> {
+        let lang = self.lang;
+        let entry = |target: Target| {
+            let label = match &target {
+                Target::Psp(psp) => lang.psp_target(psp.root.display(), &bytes(psp.free)),
+                Target::Folder(folder) => shorten(&folder.display().to_string(), 36),
+            };
+            Entry::new(target, label)
+        };
+        let mut targets: Vec<Entry<Target>> = self
+            .psps
+            .iter()
+            .cloned()
+            .map(|psp| entry(Target::Psp(psp)))
+            .collect();
+        targets.push(entry(Target::Folder(self.folder.clone())));
+        let row = row![
+            self.select(
+                targets,
+                entry(self.target.clone()),
+                Message::SetTarget,
+                idle,
+                14.0
+            ),
+            self.icon_action(
+                Icon::Folder,
+                lang.select_folder(),
+                idle.then_some(Message::ChooseFolder(true)),
+                false,
+            ),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        let note = match self.mode {
+            Mode::Video => lang.video_output(),
+            Mode::Audio => lang.audio_output(),
+        };
+        self.section(lang.save_to(), column![row, self.hint(note)])
+    }
+
+    /// The notice, the progress of a batch, and the main buttons.
+    fn status_area(&self) -> Element<'_, Message> {
+        let lang = self.lang;
+        let mut area = column![];
+        if let Some(notice) = &self.notice {
+            let mut body = column![self.body(notice.text(lang)).size(12)]
+                .spacing(4)
+                .width(Fill);
+            if let Some((label, message)) = notice.action(lang) {
+                body = body.push(
+                    button(self.body(label).size(12))
+                        .padding(0)
+                        .style(theme::ghost_link)
+                        .on_press(message),
+                );
+            }
+            let dismiss = self.icon_action(
+                Icon::Close,
+                lang.dismiss(),
+                Some(Message::DismissNotice),
+                false,
+            );
+            area = area.push(
+                container(row![body, dismiss].spacing(8))
+                    .padding(Padding {
+                        top: 8.0,
+                        right: 4.0,
+                        bottom: 8.0,
+                        left: 16.0,
+                    })
+                    .width(Fill)
+                    .style(theme::note),
+            );
+        }
+        let running_here = self.running.as_ref().is_some_and(|r| r.mode == self.mode);
+        if running_here && let Some((current, total, share)) = self.batch_progress() {
+            area = area.push(
+                column![
+                    self.hint(lang.batch_progress(current, total)),
+                    progress_bar(0.0..=1.0, share)
+                        .girth(4.0)
+                        .style(theme::progress),
+                ]
+                .spacing(8)
+                .padding(Padding::from([12, 16])),
+            );
+        }
+        area.push(self.actions()).into()
+    }
+
+    /// The main button, which says exactly what it will do, and Open folder.
+    fn actions(&self) -> Element<'_, Message> {
+        let lang = self.lang;
+        let mode = self.mode;
+        let items = &self.queue(mode).items;
+        let ready = matches!(self.engine, EngineState::Ready(_));
+        let reading = items.iter().any(|i| i.state == State::Reading);
+        let pending = self.pending(mode);
+        let (label, glyph, enabled) = match &self.running {
+            Some(run) if run.mode == mode => (lang.stop().to_owned(), Icon::Stop, true),
+            Some(run) => (lang.other_running(run.mode), Icon::Play, false),
+            None if reading => (lang.reading_files().to_owned(), Icon::Play, false),
+            None if pending.is_empty() => (lang.convert().to_owned(), Icon::Play, false),
+            None => {
+                let count = pending.len();
+                let label = if pending.iter().all(|i| i.is_done()) {
+                    lang.convert_again(mode, count)
+                } else if pending.iter().all(|i| matches!(i.state, State::Failed(_))) {
+                    lang.retry(mode, count)
+                } else {
+                    lang.convert_count(mode, count)
+                };
+                (label, Icon::Play, ready)
+            }
+        };
+        let style: ButtonStyle = if matches!(&self.running, Some(run) if run.mode == mode) {
+            theme::danger
+        } else {
+            theme::primary
+        };
+        let big = |label: String, glyph, style: ButtonStyle, message: Option<Message>| {
+            let color = if message.is_some() {
+                token::TEXT_PRIMARY
+            } else {
+                token::TEXT_ON_COLOR_DISABLED
+            };
+            button(
+                container(
+                    row![
+                        self.body(label).size(14),
+                        Space::new().width(Fill),
+                        icon(glyph, 16.0, color)
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .center_y(Fill),
+            )
+            .width(Fill)
+            .height(56.0)
+            .padding(Padding::from([0, 16]))
+            .style(style)
+            .on_press_maybe(message)
+        };
+        let done = items.iter().any(Item::is_done) && self.running.is_none();
+        let nothing_left = done && pending.is_empty() && !reading;
+        let mut actions = row![];
+        if !nothing_left {
+            actions = actions.push(big(
+                label,
+                glyph,
+                style,
+                enabled.then_some(Message::StartOrStop),
+            ));
+        }
+        if done && self.target.root().is_dir() {
+            actions = actions.push(big(
+                lang.open_folder().to_owned(),
+                Icon::Folder,
+                if nothing_left {
+                    theme::primary
+                } else {
+                    theme::secondary
+                },
+                Some(Message::OpenDestination),
+            ));
+        }
+        actions.into()
+    }
+}

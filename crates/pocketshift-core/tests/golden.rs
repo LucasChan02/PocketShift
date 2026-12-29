@@ -1,7 +1,5 @@
-//! Regression tests against `fixtures/golden.json`. The fixtures began as output
-//! of the retired Python reference (`media.py` at commit d96a532). The Rust core
-//! is now the source of truth: when behaviour changes on purpose, update the
-//! affected fixture entries in the same commit.
+//! Regression tests against `fixtures/golden.json`. When behaviour changes on
+//! purpose, update the affected fixture entries in the same commit.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

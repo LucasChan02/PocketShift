@@ -6,6 +6,7 @@
 
 mod app;
 mod art;
+mod i18n;
 mod icons;
 mod prefs;
 mod queue;

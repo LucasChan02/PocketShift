@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::plan::{Mode, Settings, SubtitleMode};
@@ -19,6 +20,33 @@ pub struct FileInfo {
     pub tracks: Tracks,
     /// Subtitle files that belong to the video, best first.
     pub external: Vec<PathBuf>,
+}
+
+/// Why a file failed. Shared, because the error itself can't be cloned, and
+/// kept as an error so that it can be shown in the current language.
+#[derive(Clone, Debug)]
+pub struct Failure(pub Arc<pocketshift_core::Error>);
+
+impl From<pocketshift_core::Error> for Failure {
+    fn from(error: pocketshift_core::Error) -> Self {
+        Self(Arc::new(error))
+    }
+}
+
+impl PartialEq for Failure {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What a finished conversion produced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// `VIDEO` or `MUSIC`.
+    pub folder: &'static str,
+    pub bytes: u64,
+    pub preserved: bool,
+    pub subtitled: bool,
 }
 
 /// The settings and destination a finished result was made with.
@@ -37,10 +65,10 @@ pub enum State {
     Active,
     Done {
         result: PathBuf,
-        summary: String,
+        outcome: Outcome,
         made: Made,
     },
-    Failed(String),
+    Failed(Failure),
 }
 
 #[derive(Clone, Debug)]

@@ -1,5 +1,4 @@
-//! Converting one file from start to finish: the body of `batch()` in
-//! `pocketshift.py`, shared by every front end.
+//! Converting one file from start to finish, shared by every front end.
 
 use std::fs;
 use std::path::{Path, PathBuf};

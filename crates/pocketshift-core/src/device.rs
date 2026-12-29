@@ -1,5 +1,5 @@
 //! Finding mounted PSP storage: a Memory Stick in a reader, or a console in
-//! USB mode. Ports `devices.py`.
+//! USB mode.
 //!
 //! A volume qualifies when its root holds a `PSP` directory together with
 //! either the `MEMSTICK.IND` marker or one of the folders the system creates

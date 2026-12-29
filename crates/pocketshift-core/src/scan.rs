@@ -1,5 +1,4 @@
-//! Collecting input files. Ports `EXTENSIONS` and `inputs()` from
-//! `pocketshift.py`.
+//! Collecting input files.
 
 use std::collections::HashSet;
 use std::fs;
@@ -28,7 +27,7 @@ fn has_media_extension(path: &Path) -> bool {
         })
 }
 
-/// Drops `.` components, as Python's `Path` does when it parses a string.
+/// Drops `.` components.
 pub(crate) fn tidy(path: &Path) -> PathBuf {
     let tidied: PathBuf = path
         .components()
@@ -41,8 +40,7 @@ pub(crate) fn tidy(path: &Path) -> PathBuf {
     }
 }
 
-/// Like Python's `Path.resolve()`: follows links as far as the path exists and
-/// keeps the rest.
+/// Follows links as far as the path exists and keeps the rest.
 pub fn resolve(path: &Path) -> std::io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     for existing in absolute.ancestors() {

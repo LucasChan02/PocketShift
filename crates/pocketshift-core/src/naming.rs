@@ -1,4 +1,4 @@
-//! Output file names. Ports `output_stem()` and `unique_name()` from `media.py`.
+//! Output file names.
 
 use std::collections::HashSet;
 
@@ -32,7 +32,7 @@ pub fn output_stem(name: &str) -> String {
     }
 }
 
-/// Like Python's `Path.stem`: the dot starts an extension only if something
+/// The name without its extension. A dot starts one only if something
 /// other than dots comes before it.
 fn without_extension(name: &str) -> &str {
     match name.rfind('.') {
@@ -53,7 +53,7 @@ fn is_reserved_device(stem: &str) -> bool {
 
 /// Case-folds a name for comparison on a case-insensitive filesystem.
 ///
-/// Approximates Python's `str.casefold()` by upper- then lower-casing each
+/// Upper- then lower-cases each
 /// character, which also equates `ß` with `ss` and `ς` with `σ`.
 fn fold(name: &str) -> String {
     name.chars()

@@ -1,4 +1,4 @@
-//! Running FFmpeg with progress and cancellation. Ports `_run()` and `encode()`.
+//! Running FFmpeg with progress and cancellation.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};

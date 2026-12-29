@@ -41,6 +41,8 @@ icons!(
     Ready = "ready",
     List = "list",
     Sliders = "sliders",
+    Settings = "settings",
+    Back = "back",
 );
 
 /// An icon of `size` pixels in `color`.

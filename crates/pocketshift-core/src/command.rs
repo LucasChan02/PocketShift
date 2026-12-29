@@ -1,7 +1,7 @@
-//! FFmpeg argument lists. Ports `rate_budget()` through `thumbnail_command()`.
+//! FFmpeg argument lists.
 //!
-//! The lists exclude the program name and match `media.py` argument for
-//! argument; the golden tests compare them.
+//! The lists exclude the program name. The golden tests pin them argument for
+//! argument.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -79,7 +79,7 @@ pub fn video_rates(plan: &Plan) -> Result<(i64, i64)> {
     Ok((rate, ceiling))
 }
 
-/// Python's `Path.absolute()`, leaving a rooted path without a drive alone.
+/// Makes `path` absolute, leaving a rooted path without a drive alone.
 pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
     let rooted_without_drive = cfg!(windows)
         && path.has_root()
@@ -344,7 +344,7 @@ pub fn extract_command(
 }
 
 /// A baseline JPEG from a representative frame near the start of `video`,
-/// fitted inside the frame with black bars as Sony's PSP software did.
+/// fitted inside the frame with black bars.
 pub fn thumbnail_command(video: &Path, target: &Path, duration: f64) -> Result<Vec<OsString>> {
     let (width, height) = THUMBNAIL;
     let start = if duration != 0.0 {

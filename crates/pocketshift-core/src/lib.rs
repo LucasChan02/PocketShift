@@ -1,9 +1,7 @@
 //! Framework-independent core of PocketShift.
 //!
 //! Everything a front end (command line or GUI) needs that does not depend on
-//! how it is presented. The behaviour mirrors the Python implementation
-//! (`media.py`); where a module ports a Python function, its documentation says
-//! which one.
+//! how it is presented.
 //!
 //! | Module | Contents |
 //! |---|---|

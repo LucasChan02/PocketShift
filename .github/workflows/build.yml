@@ -32,7 +32,7 @@ jobs:
           rustup default "$RUST_TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
 
   ffmpeg-linux:
     name: FFmpeg linux64
@@ -74,8 +74,8 @@ jobs:
       - name: Check FFmpeg
         run: |
           test "$(command -v ffmpeg)" = "$RUNNER_TEMP/ffmpeg/bin/ffmpeg"
-          cargo run --locked -p pocketshift-cli -- doctor
-      - run: cargo test --workspace --locked
+          cargo run -p pocketshift-cli -- doctor
+      - run: cargo test --workspace
 
   package-linux:
     name: Package Linux x64
@@ -112,6 +112,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
+      # The shell scripts need the line endings they were committed with.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:

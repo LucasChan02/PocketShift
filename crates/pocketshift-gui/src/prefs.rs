@@ -19,6 +19,10 @@ pub struct Prefs {
     pub subtitle_font: String,
     pub audio_quality: String,
     pub folder: PathBuf,
+    /// "system" or a language code.
+    pub language: String,
+    pub auto_psp: bool,
+    pub open_when_done: bool,
 }
 
 impl Default for Prefs {
@@ -32,6 +36,9 @@ impl Default for Prefs {
             subtitle_font: "tc".into(),
             audio_quality: "best".into(),
             folder: default_folder(),
+            language: "system".into(),
+            auto_psp: true,
+            open_when_done: false,
         }
     }
 }

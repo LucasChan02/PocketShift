@@ -2,7 +2,7 @@
 
 use iced::border::Radius;
 use iced::font::Weight;
-use iced::widget::{button, container, pick_list, progress_bar, scrollable, svg};
+use iced::widget::{button, container, pick_list, progress_bar, scrollable, svg, toggler};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, color, overlay};
 
 /// The IBM Plex Sans family bundled with the app.
@@ -278,11 +278,6 @@ pub fn ghost_link(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Header action separated from the status by a left border.
-pub fn header_action(theme: &Theme, status: button::Status) -> button::Style {
-    ghost(theme, status)
-}
-
 /// The whole empty-queue area acts as a button.
 pub fn drop_zone(hovered: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
@@ -402,6 +397,32 @@ pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     scroller(&mut style.vertical_rail);
     scroller(&mut style.horizontal_rail);
     style
+}
+
+/// Carbon's toggle: a green pill when on.
+pub fn toggle(_: &Theme, status: toggler::Status) -> toggler::Style {
+    let (on, enabled) = match status {
+        toggler::Status::Active { is_toggled } | toggler::Status::Hovered { is_toggled } => {
+            (is_toggled, true)
+        }
+        toggler::Status::Disabled { is_toggled } => (is_toggled, false),
+    };
+    let background = match (on, enabled) {
+        (_, false) => BUTTON_DISABLED,
+        (true, true) => SUCCESS,
+        (false, true) => BORDER_STRONG,
+    };
+    toggler::Style {
+        background: background.into(),
+        background_border_width: 0.0,
+        background_border_color: Color::TRANSPARENT,
+        foreground: TEXT_PRIMARY.into(),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: None,
+        border_radius: None,
+        padding_ratio: 0.12,
+    }
 }
 
 // --- Text and icons -----------------------------------------------------------

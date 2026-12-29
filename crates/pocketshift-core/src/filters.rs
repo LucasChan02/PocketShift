@@ -1,5 +1,4 @@
-//! FFmpeg filter graphs. Ports `filter_escape()`, `video_filter()` and
-//! `audio_filter()`.
+//! FFmpeg filter graphs.
 
 use std::ffi::OsString;
 use std::path::Path;

@@ -1,5 +1,5 @@
 {
- "note": "Began as output of the Python reference (commit d96a532). The Rust core is now the source of truth.",
+ "note": "Expected plans, FFmpeg arguments and checks.",
  "threads": 4,
  "refs": 2,
  "bframes": 2,

@@ -316,7 +316,7 @@ fn devices(json: bool) -> CliResult {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Decimal units, as the web interface shows them.
+/// Decimal units.
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }

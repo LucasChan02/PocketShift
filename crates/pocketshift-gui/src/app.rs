@@ -1,29 +1,77 @@
-//! Application state and behaviour. The widgets are in `view.rs`.
+//! Application state and behaviour. The widgets are in `view/`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use iced::font::Weight;
 use iced::window;
-use iced::{Event, Subscription, Task, keyboard};
+use iced::{Event, Font, Subscription, Task, keyboard};
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
-use pocketshift_core::encode::{CancelToken, Engine};
+use pocketshift_core::encode::CancelToken;
 use pocketshift_core::plan::{
     Framing, Mode, Quality, Settings, SubtitleFont, SubtitleMode, SubtitleSize,
 };
-use pocketshift_core::series;
 use pocketshift_core::tracks::SubtitleChoice;
+use pocketshift_core::{Error, fonts, profile, series};
 
+use crate::i18n::{Lang, Language};
 use crate::prefs::Prefs;
-use crate::queue::{FileInfo, Item, Made, Pick, Queue, Spread, State};
+use crate::queue::{Failure, FileInfo, Item, Made, Outcome, Pick, Queue, Spread, State};
 use crate::system;
-use crate::worker::{self, Job, Psp};
+use crate::theme;
+use crate::worker::{self, Encoder, Job, Psp};
 
 pub enum EngineState {
     Checking,
-    Ready(Engine),
-    Offline(String),
+    Ready(Encoder),
+    Offline(Failure),
+}
+
+/// What fills the window below the header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Queue,
+    Settings,
+}
+
+/// A dialog over the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    Guide,
+    ConfirmClose,
+}
+
+/// Keyboard shortcuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    AddFiles,
+    AddFolder,
+    Video,
+    Audio,
+    StartOrStop,
+    Settings,
+    Guide,
+    Escape,
+}
+
+fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Shortcut> {
+    use keyboard::key::Named;
+    match key.as_ref() {
+        keyboard::Key::Named(Named::Escape) => Some(Shortcut::Escape),
+        keyboard::Key::Named(Named::F1) => Some(Shortcut::Guide),
+        keyboard::Key::Named(Named::Enter) if modifiers.command() => Some(Shortcut::StartOrStop),
+        keyboard::Key::Character(c) if modifiers.command() => match c {
+            "o" | "O" if modifiers.shift() => Some(Shortcut::AddFolder),
+            "o" | "O" => Some(Shortcut::AddFiles),
+            "1" => Some(Shortcut::Video),
+            "2" => Some(Shortcut::Audio),
+            "," => Some(Shortcut::Settings),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Where results are written.
@@ -42,24 +90,66 @@ impl Target {
     }
 }
 
-/// A short message above the main button, with an optional action.
-#[derive(Clone, Debug)]
-pub struct Notice {
-    pub text: String,
-    pub action: Option<(&'static str, Box<Message>)>,
+/// A short message above the main button. Kept as data so that it follows the
+/// interface language.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    SubtitlesNeedVideoQueue,
+    AddVideoFirst,
+    /// Files the Video queue refused.
+    NoVideo(usize),
+    Series {
+        applied: usize,
+        missed: usize,
+    },
+    OnlyThisFile {
+        id: u64,
+        pick: Pick,
+    },
+    AddedToAudio,
+    PspGoneToFolder,
+    PspGone,
+    Stopped,
+    Saved {
+        saved: usize,
+        total: usize,
+        to_psp: bool,
+    },
+    Closing,
 }
 
 impl Notice {
-    fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            action: None,
+    pub fn text(&self, lang: Lang) -> String {
+        match self {
+            Self::SubtitlesNeedVideoQueue => lang.subtitle_video_only().into(),
+            Self::AddVideoFirst => lang.add_video_first().into(),
+            Self::NoVideo(count) => lang.no_video(*count),
+            Self::Series { applied, missed } => lang.series_result(*applied, *missed),
+            Self::OnlyThisFile { .. } => lang.only_this_file().into(),
+            Self::AddedToAudio => lang.added_to_audio().into(),
+            Self::PspGoneToFolder => lang.psp_gone_to_folder().into(),
+            Self::PspGone => lang.psp_gone().into(),
+            Self::Stopped => lang.stopped().into(),
+            Self::Saved {
+                saved,
+                total,
+                to_psp,
+            } => lang.batch_saved(*saved, *total, *to_psp),
+            Self::Closing => lang.closing().into(),
         }
     }
 
-    fn with(mut self, label: &'static str, message: Message) -> Self {
-        self.action = Some((label, Box::new(message)));
-        self
+    /// The link under the message, if it offers one.
+    pub fn action(&self, lang: Lang) -> Option<(&'static str, Message)> {
+        match self {
+            Self::NoVideo(_) => Some((lang.add_to_audio(), Message::AddRefusedToAudio)),
+            Self::OnlyThisFile { id, pick } => Some((
+                lang.apply_to_series(),
+                Message::ApplyToSeries(*id, pick.clone()),
+            )),
+            Self::AddedToAudio => Some((lang.show(), Message::SetMode(Mode::Audio))),
+            _ => None,
+        }
     }
 }
 
@@ -80,6 +170,16 @@ pub enum SubtitleValue {
 
 pub struct App {
     pub engine: EngineState,
+    pub screen: Screen,
+    pub dialog: Option<Dialog>,
+    /// The language setting, and the language it stands for now.
+    pub language: Language,
+    pub lang: Lang,
+    system_lang: Lang,
+    /// The bundled Chinese and Japanese font is loaded.
+    cjk_font: bool,
+    pub auto_psp: bool,
+    pub open_when_done: bool,
     /// The queue on screen.
     pub mode: Mode,
     pub video: Queue,
@@ -100,7 +200,6 @@ pub struct App {
     /// The window closes when the running conversion has stopped.
     closing: bool,
     pub dragging: bool,
-    pub guide: bool,
     pub notice: Option<Notice>,
     /// Audio files refused by the video queue.
     refused: Vec<PathBuf>,
@@ -112,14 +211,19 @@ pub struct App {
 
 #[derive(Clone, Debug)]
 pub enum Message {
-    EngineChecked(Result<Engine, String>),
+    EngineChecked(Result<Encoder, Failure>),
     DevicesFound(Vec<Psp>),
     PollDevices,
+    FontRead(Option<Vec<u8>>),
+    FontLoaded(bool),
+    Key(Shortcut),
+    Show(Screen),
+    SetDialog(Option<Dialog>),
     BrowseFiles,
     BrowseFolder,
     Picked(Vec<PathBuf>),
     Added(Mode, Vec<PathBuf>),
-    Probed(Mode, u64, Result<FileInfo, String>),
+    Probed(Mode, u64, Result<FileInfo, Failure>),
     FileHovered,
     FileDropped(PathBuf),
     /// No more files are coming from this drop.
@@ -129,6 +233,7 @@ pub enum Message {
     ClearAll,
     Reveal(u64),
     OpenDestination,
+    OpenLicenses,
     SetMode(Mode),
     SetQuality(Quality),
     SetFraming(Framing),
@@ -136,9 +241,15 @@ pub enum Message {
     SetSubtitleSize(SubtitleSize),
     SetSubtitleFont(SubtitleFont),
     SetTarget(Target),
-    ChooseFolder,
-    FolderChosen(Option<PathBuf>),
+    SetLanguage(Language),
+    SetAutoPsp(bool),
+    SetOpenWhenDone(bool),
+    /// Pick the folder to save to; `true` also selects it as the destination.
+    ChooseFolder(bool),
+    FolderChosen(bool, Option<PathBuf>),
     Reset,
+    RestoreDefaults,
+    DismissNotice,
     PickSubtitle(u64, SubtitleValue),
     SubtitleFileChosen(u64, Option<PathBuf>),
     PickAudio(u64, u32),
@@ -146,26 +257,31 @@ pub enum Message {
     CopyToAudio(u64),
     AddRefusedToAudio,
     StartOrStop,
+    StopAndClose,
     Worker(worker::Event),
-    Guide(bool),
     CloseRequested,
-    /// Development aid: a capture of the window to save (see `main.rs`).
-    Screenshot(window::Screenshot),
 }
 
-fn episodes(count: usize) -> String {
-    match count {
-        1 => "1 episode".into(),
-        n => format!("{n} episodes"),
-    }
+/// The language of the computer's user interface.
+fn system_language() -> Lang {
+    sys_locale::get_locale().map_or(Lang::En, |locale| Lang::from_locale(&locale))
 }
 
 impl App {
     /// The state at launch, before anything is loaded.
-    fn with_prefs(prefs: Prefs) -> Self {
+    fn with_prefs(prefs: Prefs, system_lang: Lang) -> Self {
         let quality = |text: &str| text.parse::<Quality>().unwrap_or_default();
+        let language = Language::parse(&prefs.language);
         let mut app = Self {
             engine: EngineState::Checking,
+            screen: Screen::Queue,
+            dialog: None,
+            language,
+            lang: language.resolve(system_lang),
+            system_lang,
+            cjk_font: false,
+            auto_psp: prefs.auto_psp,
+            open_when_done: prefs.open_when_done,
             mode: prefs.mode.parse().unwrap_or_default(),
             video: Queue::default(),
             audio: Queue::default(),
@@ -183,7 +299,6 @@ impl App {
             running: None,
             closing: false,
             dragging: false,
-            guide: std::env::var_os("POCKETSHIFT_OPEN_GUIDE").is_some(),
             notice: None,
             refused: Vec::new(),
             waiting_subtitles: Vec::new(),
@@ -196,27 +311,17 @@ impl App {
     }
 
     pub fn new() -> (Self, Task<Message>) {
-        let app = Self::with_prefs(Prefs::load());
+        let app = Self::with_prefs(Prefs::load(), system_language());
         let mut tasks = vec![
             Task::perform(worker::start_engine(), Message::EngineChecked),
             Task::perform(worker::find_psps(), Message::DevicesFound),
+            app.load_font(),
         ];
         // Files given on the command line ("Open with", or dropped on the
         // executable) start in the queue on screen.
         let opened: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if !opened.is_empty() {
             tasks.push(app.expand(opened));
-        }
-        if std::env::var_os("POCKETSHIFT_SCREENSHOT").is_some() {
-            tasks.push(
-                Task::perform(
-                    worker::blocking(|| std::thread::sleep(Duration::from_secs(4))),
-                    |()| (),
-                )
-                .then(|()| window::latest())
-                .and_then(window::screenshot)
-                .map(Message::Screenshot),
-            );
         }
         (app, Task::batch(tasks))
     }
@@ -225,15 +330,49 @@ impl App {
         "PocketShift".into()
     }
 
+    /// The fonts for body text and for headings. Chinese and Japanese use the
+    /// bundled font, so that the computer's fallback can't pick the wrong
+    /// character shapes.
+    pub fn fonts(&self) -> (Font, Font) {
+        let family = match self.lang {
+            Lang::ZhTw => "Noto Sans CJK TC",
+            Lang::ZhCn => "Noto Sans CJK SC",
+            Lang::Ja => "Noto Sans CJK JP",
+            Lang::En => return (theme::PLEX, theme::SEMIBOLD),
+        };
+        if !self.cjk_font {
+            return (theme::PLEX, theme::SEMIBOLD);
+        }
+        // The bundled file holds the Medium weight only.
+        let font = Font {
+            weight: Weight::Medium,
+            ..Font::with_name(family)
+        };
+        (font, font)
+    }
+
+    /// Reads the bundled font the first time a language needs it.
+    fn load_font(&self) -> Task<Message> {
+        if self.lang == Lang::En || self.cjk_font {
+            return Task::none();
+        }
+        Task::perform(
+            worker::blocking(|| {
+                let folder = fonts::bundled_dir()?;
+                std::fs::read(folder.join(fonts::BUNDLED_FILE)).ok()
+            }),
+            Message::FontRead,
+        )
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let events = iced::event::listen_with(|event, _status, _window| match event {
             Event::Window(window::Event::FileHovered(_)) => Some(Message::FileHovered),
             Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
             Event::Window(window::Event::FilesHoveredLeft) => Some(Message::HoverLeft),
-            Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                ..
-            }) => Some(Message::Guide(false)),
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                shortcut(&key, modifiers).map(Message::Key)
+            }
             _ => None,
         });
         Subscription::batch([
@@ -258,7 +397,7 @@ impl App {
 
     pub fn caps(&self) -> Capabilities {
         match &self.engine {
-            EngineState::Ready(engine) => engine.context.caps,
+            EngineState::Ready(encoder) => encoder.engine.context.caps,
             _ => Capabilities::default(),
         }
     }
@@ -271,13 +410,12 @@ impl App {
     }
 
     /// The settings of one queue. Each queue keeps its own.
-    fn settings(&self, mode: Mode) -> Result<Settings, String> {
+    fn settings(&self, mode: Mode) -> pocketshift_core::Result<Settings> {
         let (framing, subtitles) = match mode {
             Mode::Video => (self.framing, self.subtitles),
             Mode::Audio => (Framing::Fit, SubtitleMode::Off),
         };
-        let settings = Settings::new(mode, self.quality(mode), framing, subtitles)
-            .map_err(|e| e.to_string())?;
+        let settings = Settings::new(mode, self.quality(mode), framing, subtitles)?;
         Ok(match mode {
             Mode::Video => settings.with_subtitle_style(self.subtitle_size, self.subtitle_font),
             Mode::Audio => settings,
@@ -310,7 +448,31 @@ impl App {
             .collect()
     }
 
+    /// The running batch: the file in work (from 1), the file count and the
+    /// share of the whole batch that is done.
+    pub fn batch_progress(&self) -> Option<(usize, usize, f32)> {
+        let run = self.running.as_ref()?;
+        let (mut finished, mut current) = (0, 0.0);
+        for item in &self.queue(run.mode).items {
+            if !run.rows.contains_key(&item.id) {
+                continue;
+            }
+            match item.state {
+                State::Done { .. } | State::Failed(_) => finished += 1,
+                State::Active => current = item.progress,
+                _ => {}
+            }
+        }
+        let total = run.rows.len();
+        let share = (finished as f32 + current) / total.max(1) as f32;
+        Some(((finished + 1).min(total), total, share))
+    }
+
     fn save_prefs(&self) {
+        // Tests drive these messages and must not touch the real settings.
+        if cfg!(test) {
+            return;
+        }
         Prefs {
             mode: self.mode.as_str().into(),
             video_quality: self.video_quality.as_str().into(),
@@ -320,6 +482,9 @@ impl App {
             subtitle_font: self.subtitle_font.as_str().into(),
             audio_quality: self.audio_quality.as_str().into(),
             folder: self.folder.clone(),
+            language: self.language.code().into(),
+            auto_psp: self.auto_psp,
+            open_when_done: self.open_when_done,
         }
         .save();
     }
@@ -343,8 +508,8 @@ impl App {
                 continue;
             }
             let mut item = Item::new(self.next_id, path);
-            if let EngineState::Offline(_) = self.engine {
-                item.state = State::Failed("FFmpeg is not available.".into());
+            if let EngineState::Offline(failure) = &self.engine {
+                item.state = State::Failed(failure.clone());
             } else {
                 added.push((item.id, item.path.clone()));
             }
@@ -354,16 +519,15 @@ impl App {
         if mode == Mode::Video {
             self.waiting_subtitles.extend(subtitles);
         } else if !subtitles.is_empty() {
-            self.notice = Some(Notice::new("Subtitle files apply to the Video queue only."));
+            self.notice = Some(Notice::SubtitlesNeedVideoQueue);
         }
         self.place_subtitles();
         match &self.engine {
             // Rows added before the check ends are read when it does.
-            EngineState::Ready(engine) if !added.is_empty() => {
-                Task::run(worker::probe(engine.clone(), added), move |(id, info)| {
-                    Message::Probed(mode, id, info)
-                })
-            }
+            EngineState::Ready(encoder) if !added.is_empty() => Task::run(
+                worker::probe(encoder.engine.clone(), added),
+                move |(id, info)| Message::Probed(mode, id, info),
+            ),
             _ => Task::none(),
         }
     }
@@ -391,40 +555,29 @@ impl App {
                 .map(|item| item.id);
             match anchor {
                 Some(id) => self.pick(id, Pick::Subtitle(SubtitleChoice::File(file))),
-                None => {
-                    self.notice = Some(Notice::new(
-                        "Add the video first. Then add its subtitle file.",
-                    ));
-                }
+                None => self.notice = Some(Notice::AddVideoFirst),
             }
         }
     }
 
-    fn probed(&mut self, mode: Mode, id: u64, result: Result<FileInfo, String>) {
+    fn probed(&mut self, mode: Mode, id: u64, result: Result<FileInfo, Failure>) {
         match result {
-            Err(error) => {
+            Err(failure) => {
                 if let Some(item) = self.queue_mut(mode).get_mut(id) {
-                    item.state = State::Failed(error);
+                    item.state = State::Failed(failure);
                 }
             }
             Ok(info) if mode == Mode::Video && info.tracks.video_size.is_none() => {
                 // One way only: video files can give audio, not the reverse.
                 if let Some(index) = self.video.items.iter().position(|item| item.id == id) {
                     self.refused.push(self.video.items.remove(index).path);
-                    let count = self.refused.len();
-                    let text = if count == 1 {
-                        "1 file has no video. It is not in the Video queue.".to_owned()
-                    } else {
-                        format!("{count} files have no video. They are not in the Video queue.")
-                    };
-                    self.notice =
-                        Some(Notice::new(text).with("Add to Audio", Message::AddRefusedToAudio));
+                    self.notice = Some(Notice::NoVideo(self.refused.len()));
                 }
             }
             Ok(info) if info.tracks.audio.is_empty() && mode == Mode::Audio => {
                 if let Some(item) = self.audio.get_mut(id) {
                     item.info = Some(info);
-                    item.state = State::Failed("This file has no audio track.".into());
+                    item.state = State::Failed(Error::NoAudioTrack.into());
                 }
             }
             Ok(info) => self.queue_mut(mode).read(id, info),
@@ -439,22 +592,13 @@ impl App {
     }
 
     fn report(&mut self, id: u64, pick: Pick, spread: &Spread) {
-        let missed = match spread.missed {
-            0 => String::new(),
-            n => format!(" No match for {}. Set those rows by hand.", episodes(n)),
-        };
-        self.notice = if spread.applied > 0 {
-            Some(Notice::new(format!(
-                "Also set for {}.{missed}",
-                episodes(spread.applied)
-            )))
-        } else if spread.missed > 0 {
-            Some(Notice::new(missed.trim_start().to_owned()))
+        self.notice = if spread.applied > 0 || spread.missed > 0 {
+            Some(Notice::Series {
+                applied: spread.applied,
+                missed: spread.missed,
+            })
         } else if spread.available > 0 {
-            Some(
-                Notice::new("Changed for this file only.")
-                    .with("Apply to series", Message::ApplyToSeries(id, pick)),
-            )
+            Some(Notice::OnlyThisFile { id, pick })
         } else {
             None
         };
@@ -475,11 +619,36 @@ impl App {
             .is_some_and(|run| run.rows.contains_key(&id))
     }
 
+    fn key(&mut self, pressed: Shortcut) -> Task<Message> {
+        if pressed == Shortcut::Escape {
+            if self.dialog.take().is_none() {
+                self.screen = Screen::Queue;
+            }
+            return Task::none();
+        }
+        // A dialog waits for its own answer.
+        if self.dialog.is_some() {
+            return Task::none();
+        }
+        let message = match pressed {
+            Shortcut::AddFiles => Message::BrowseFiles,
+            Shortcut::AddFolder => Message::BrowseFolder,
+            Shortcut::Video => Message::SetMode(Mode::Video),
+            Shortcut::Audio => Message::SetMode(Mode::Audio),
+            Shortcut::StartOrStop if self.screen == Screen::Queue => Message::StartOrStop,
+            Shortcut::Settings => Message::Show(Screen::Settings),
+            Shortcut::Guide => Message::SetDialog(Some(Dialog::Guide)),
+            Shortcut::StartOrStop | Shortcut::Escape => return Task::none(),
+        };
+        self.update(message)
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::EngineChecked(result) => match result {
-                Ok(engine) => {
-                    self.engine = EngineState::Ready(engine.clone());
+                Ok(encoder) => {
+                    let engine = encoder.engine.clone();
+                    self.engine = EngineState::Ready(encoder);
                     let tasks = [Mode::Video, Mode::Audio].map(|mode| {
                         let waiting: Vec<(u64, PathBuf)> = self
                             .queue(mode)
@@ -494,11 +663,11 @@ impl App {
                     });
                     return Task::batch(tasks);
                 }
-                Err(error) => {
+                Err(failure) => {
                     for item in self.video.items.iter_mut().chain(&mut self.audio.items) {
-                        item.state = State::Failed("FFmpeg is not available.".into());
+                        item.state = State::Failed(failure.clone());
                     }
-                    self.engine = EngineState::Offline(error);
+                    self.engine = EngineState::Offline(failure);
                 }
             },
             Message::DevicesFound(found) => {
@@ -509,16 +678,14 @@ impl App {
                         None if self.running.is_none() => {
                             self.target = Target::Folder(self.folder.clone());
                             self.target_chosen = false;
-                            self.notice = Some(Notice::new(
-                                "The PSP is disconnected. PocketShift now saves to the folder.",
-                            ));
+                            self.notice = Some(Notice::PspGoneToFolder);
                         }
                         None => {}
                     }
                 }
                 // A newly connected PSP becomes the destination, unless the
-                // person has already picked one.
-                if appeared && self.running.is_none() && !self.target_chosen {
+                // person has already picked one or turned this off.
+                if appeared && self.auto_psp && self.running.is_none() && !self.target_chosen {
                     self.target = Target::Psp(found[0].clone());
                 }
                 self.psps = found;
@@ -530,10 +697,20 @@ impl App {
             Message::PollDevices => {
                 return Task::perform(worker::find_psps(), Message::DevicesFound);
             }
+            Message::FontRead(Some(bytes)) => {
+                return iced::font::load(bytes).map(|result| Message::FontLoaded(result.is_ok()));
+            }
+            // Without the bundled font the computer's fonts are used.
+            Message::FontRead(None) => {}
+            Message::FontLoaded(loaded) => self.cjk_font = loaded,
+            Message::Key(pressed) => return self.key(pressed),
+            Message::Show(screen) => self.screen = screen,
+            Message::SetDialog(dialog) => self.dialog = dialog,
             Message::BrowseFiles => {
+                self.screen = Screen::Queue;
                 let title = match self.mode {
-                    Mode::Video => "Add video files",
-                    Mode::Audio => "Add audio or video files",
+                    Mode::Video => self.lang.dialog_add_video(),
+                    Mode::Audio => self.lang.dialog_add_audio(),
                 };
                 return Task::perform(
                     async move {
@@ -550,10 +727,12 @@ impl App {
                 );
             }
             Message::BrowseFolder => {
+                self.screen = Screen::Queue;
+                let title = self.lang.dialog_add_folders();
                 return Task::perform(
-                    async {
+                    async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Add folders")
+                            .set_title(title)
                             .pick_folders()
                             .await
                             .unwrap_or_default()
@@ -575,6 +754,7 @@ impl App {
             Message::HoverLeft => self.dragging = false,
             Message::FileDropped(path) => {
                 self.dragging = false;
+                self.screen = Screen::Queue;
                 // Take the whole drop as one batch, so that a subtitle file and
                 // its video are seen together.
                 self.dropped.push(path);
@@ -619,8 +799,14 @@ impl App {
                 }
             }
             Message::OpenDestination => system::open_folder(self.target.root()),
+            Message::OpenLicenses => {
+                if let Some(folder) = system::licenses_dir() {
+                    system::open_folder(&folder);
+                }
+            }
             Message::SetMode(mode) => {
                 self.mode = mode;
+                self.screen = Screen::Queue;
                 self.save_prefs();
             }
             Message::SetQuality(quality) => {
@@ -650,40 +836,66 @@ impl App {
                 self.target = target;
                 self.target_chosen = true;
             }
-            Message::ChooseFolder => {
+            Message::SetLanguage(language) => {
+                self.language = language;
+                self.lang = language.resolve(self.system_lang);
+                self.save_prefs();
+                return self.load_font();
+            }
+            Message::SetAutoPsp(on) => {
+                self.auto_psp = on;
+                self.save_prefs();
+            }
+            Message::SetOpenWhenDone(on) => {
+                self.open_when_done = on;
+                self.save_prefs();
+            }
+            Message::ChooseFolder(select) => {
                 let start = self.folder.clone();
+                let title = self.lang.dialog_save_to();
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Save converted files to")
+                            .set_title(title)
                             .set_directory(start.parent().unwrap_or(&start))
                             .pick_folder()
                             .await
                             .map(|f| f.path().to_path_buf())
                     },
-                    Message::FolderChosen,
+                    move |folder| Message::FolderChosen(select, folder),
                 );
             }
-            Message::FolderChosen(Some(folder)) => {
+            Message::FolderChosen(select, Some(folder)) => {
                 self.folder = folder.clone();
-                self.target = Target::Folder(folder);
-                self.target_chosen = true;
+                if select || matches!(self.target, Target::Folder(_)) {
+                    self.target = Target::Folder(folder);
+                }
+                self.target_chosen |= select;
                 self.save_prefs();
             }
-            Message::FolderChosen(None) => {}
+            Message::FolderChosen(_, None) => {}
             Message::Reset => {
                 match self.mode {
-                    Mode::Video => {
-                        self.video_quality = Quality::Best;
-                        self.framing = Framing::Fit;
-                        self.subtitles = SubtitleMode::Default;
-                        self.subtitle_size = SubtitleSize::default();
-                        self.subtitle_font = SubtitleFont::default();
-                    }
+                    Mode::Video => self.reset_video(),
                     Mode::Audio => self.audio_quality = Quality::Best,
                 }
                 self.save_prefs();
             }
+            Message::RestoreDefaults => {
+                if self.running.is_some() {
+                    return Task::none();
+                }
+                let defaults = Prefs::default();
+                self.reset_video();
+                self.audio_quality = Quality::Best;
+                self.folder = defaults.folder.clone();
+                self.target = Target::Folder(defaults.folder);
+                self.target_chosen = false;
+                self.auto_psp = defaults.auto_psp;
+                self.open_when_done = defaults.open_when_done;
+                return self.update(Message::SetLanguage(Language::System));
+            }
+            Message::DismissNotice => self.clear_notice(),
             Message::PickSubtitle(id, SubtitleValue::Choice(choice)) => {
                 if !self.locked(id) {
                     self.pick(id, Pick::Subtitle(choice));
@@ -695,11 +907,13 @@ impl App {
                     .get(id)
                     .and_then(|item| item.path.parent().map(Path::to_path_buf))
                     .unwrap_or_default();
+                let title = self.lang.dialog_subtitle();
+                let filter = self.lang.subtitles();
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Select a subtitle file")
-                            .add_filter("Subtitles", &profile_extensions())
+                            .set_title(title)
+                            .add_filter(filter, &profile::SIDECAR_SUBTITLES)
                             .set_directory(folder)
                             .pick_file()
                             .await
@@ -728,10 +942,7 @@ impl App {
             }
             Message::CopyToAudio(id) => {
                 if let Some(path) = self.video.get(id).map(|item| item.path.clone()) {
-                    self.notice = Some(
-                        Notice::new("Added to the Audio queue.")
-                            .with("Show", Message::SetMode(Mode::Audio)),
-                    );
+                    self.notice = Some(Notice::AddedToAudio);
                     return self.add(Mode::Audio, vec![path]);
                 }
             }
@@ -744,28 +955,34 @@ impl App {
             }
             Message::StartOrStop => return self.start_or_stop(),
             Message::Worker(event) => return self.on_worker(event),
-            Message::Guide(open) => self.guide = open,
             Message::CloseRequested => {
-                // Stop FFmpeg and remove temporary files before the window goes.
-                match &self.running {
-                    Some(run) => {
-                        run.cancel.cancel();
-                        self.closing = true;
-                        self.notice = Some(Notice::new(
-                            "Stopping the conversion. Then the window closes.",
-                        ));
-                    }
-                    None => return iced::exit(),
+                if self.running.is_none() {
+                    return iced::exit();
+                }
+                if !self.closing {
+                    self.dialog = Some(Dialog::ConfirmClose);
                 }
             }
-            Message::Screenshot(shot) => {
-                if let Some(path) = std::env::var_os("POCKETSHIFT_SCREENSHOT") {
-                    save_png(&PathBuf::from(path), &shot);
-                }
-                return iced::exit();
+            Message::StopAndClose => {
+                // Stop FFmpeg and remove temporary files before the window goes.
+                let Some(run) = &self.running else {
+                    return iced::exit();
+                };
+                run.cancel.cancel();
+                self.closing = true;
+                self.dialog = None;
+                self.notice = Some(Notice::Closing);
             }
         }
         Task::none()
+    }
+
+    fn reset_video(&mut self) {
+        self.video_quality = Quality::Best;
+        self.framing = Framing::Fit;
+        self.subtitles = SubtitleMode::Default;
+        self.subtitle_size = SubtitleSize::default();
+        self.subtitle_font = SubtitleFont::default();
     }
 
     fn clear_notice(&mut self) {
@@ -774,28 +991,29 @@ impl App {
     }
 
     fn start_or_stop(&mut self) -> Task<Message> {
+        let mode = self.mode;
         if let Some(run) = &self.running {
-            run.cancel.cancel();
+            // Only the queue on screen can be stopped from here.
+            if run.mode == mode {
+                run.cancel.cancel();
+            }
             return Task::none();
         }
-        let EngineState::Ready(engine) = &self.engine else {
+        let EngineState::Ready(encoder) = &self.engine else {
             return Task::none();
         };
-        let engine = engine.clone();
-        let mode = self.mode;
-        let settings = match self.settings(mode) {
-            Ok(settings) => settings,
-            Err(error) => {
-                self.notice = Some(Notice::new(error));
-                return Task::none();
-            }
+        let engine = encoder.engine.clone();
+        let reading = |item: &Item| item.state == State::Reading;
+        if self.queue(mode).items.iter().any(reading) {
+            return Task::none();
+        }
+        let Ok(settings) = self.settings(mode) else {
+            return Task::none();
         };
         if let Target::Psp(psp) = &self.target
             && !self.psps.iter().any(|p| p.root == psp.root)
         {
-            self.notice = Some(Notice::new(
-                "The PSP is disconnected. Connect it again, or select a folder.",
-            ));
+            self.notice = Some(Notice::PspGone);
             return Task::none();
         }
         let batch: Vec<(Job, Made)> = self
@@ -860,110 +1078,82 @@ impl App {
                     item.progress = fraction;
                 }
             }
-            worker::Event::Done {
-                id,
-                path,
-                folder,
-                bytes,
-                preserved,
-                subtitled,
-            } => {
-                let made = run.rows.get(&id).cloned();
-                if let (Some(item), Some(made)) = (self.queue_mut(mode).get_mut(id), made) {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let mut summary = String::from(if preserved {
-                        "Copied without re-encoding · "
-                    } else {
-                        "Saved · "
-                    });
-                    if subtitled {
-                        summary.push_str("with subtitles · ");
-                    }
-                    summary.push_str(&format!("{folder}/{name} · {}", crate::view::bytes(bytes)));
-                    item.state = State::Done {
-                        result: path,
-                        summary,
-                        made,
-                    };
-                }
-            }
-            worker::Event::Failed(id, error) => {
+            worker::Event::Done { id, path, outcome } => self.done(mode, id, path, outcome),
+            worker::Event::Failed(id, failure) => {
                 if let Some(item) = self.queue_mut(mode).get_mut(id) {
-                    item.state = State::Failed(error);
+                    item.state = State::Failed(failure);
                 }
             }
-            worker::Event::Finished => {
-                let Some(run) = self.running.take() else {
-                    return Task::none();
-                };
-                if self.closing {
-                    return iced::exit();
-                }
-                let queue = self.queue_mut(run.mode);
-                queue.frozen.clear();
-                for item in &mut queue.items {
-                    if item.state == State::Active {
-                        item.state = State::Queued;
-                    }
-                }
-                let saved = queue
-                    .items
-                    .iter()
-                    .filter(|item| item.is_done() && run.rows.contains_key(&item.id))
-                    .count();
-                let text = if run.cancel.is_cancelled() {
-                    "Stopped. The finished files are kept.".to_owned()
-                } else {
-                    let mut text = format!("Saved {saved} of {} files.", run.rows.len());
-                    if let Target::Psp(_) = self.target {
-                        text.push_str(" Eject the PSP safely before you remove the cable.");
-                    }
-                    text
-                };
-                self.notice = Some(Notice::new(text));
+            worker::Event::Finished => return self.finished(),
+        }
+        Task::none()
+    }
+
+    fn done(&mut self, mode: Mode, id: u64, path: PathBuf, outcome: Outcome) {
+        let made = self
+            .running
+            .as_ref()
+            .and_then(|run| run.rows.get(&id).cloned());
+        if let (Some(item), Some(made)) = (self.queue_mut(mode).get_mut(id), made) {
+            item.state = State::Done {
+                result: path,
+                outcome,
+                made,
+            };
+        }
+    }
+
+    fn finished(&mut self) -> Task<Message> {
+        let Some(run) = self.running.take() else {
+            return Task::none();
+        };
+        if self.closing {
+            return iced::exit();
+        }
+        if self.dialog == Some(Dialog::ConfirmClose) {
+            self.dialog = None;
+        }
+        let queue = self.queue_mut(run.mode);
+        queue.frozen.clear();
+        for item in &mut queue.items {
+            if item.state == State::Active {
+                item.state = State::Queued;
+            }
+        }
+        let saved = queue
+            .items
+            .iter()
+            .filter(|item| item.is_done() && run.rows.contains_key(&item.id))
+            .count();
+        if run.cancel.is_cancelled() {
+            self.notice = Some(Notice::Stopped);
+        } else {
+            self.notice = Some(Notice::Saved {
+                saved,
+                total: run.rows.len(),
+                to_psp: matches!(self.target, Target::Psp(_)),
+            });
+            if self.open_when_done && saved > 0 {
+                system::open_folder(self.target.root());
             }
         }
         Task::none()
     }
 }
 
-fn profile_extensions() -> [&'static str; 4] {
-    pocketshift_core::profile::SIDECAR_SUBTITLES
-}
-
-/// Writes a window capture as PNG (development aid for documentation and
-/// visual checks).
-fn save_png(path: &Path, shot: &window::Screenshot) {
-    let Ok(file) = std::fs::File::create(path) else {
-        return;
-    };
-    let mut encoder = png::Encoder::new(
-        std::io::BufWriter::new(file),
-        shot.size.width,
-        shot.size.height,
-    );
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    if let Ok(mut writer) = encoder.write_header() {
-        let _ = writer.write_image_data(&shot.rgba);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    //! The workflow rules, driven by messages. None of these saves settings.
+    //! The workflow rules, driven by messages.
 
     use super::*;
     use pocketshift_core::tracks::{AudioTrack, SubtitleTrack, Tracks};
 
     fn app() -> App {
-        App::with_prefs(Prefs {
+        let prefs = Prefs {
             folder: PathBuf::from("/out"),
             ..Prefs::default()
-        })
+        };
+        App::with_prefs(prefs, Lang::En)
     }
 
     fn info(video: bool) -> FileInfo {
@@ -1006,6 +1196,16 @@ mod tests {
         }
     }
 
+    /// Puts a batch of the first video row in progress without FFmpeg.
+    fn start_run(app: &mut App) {
+        let made = app.made(Mode::Video, &app.video.items[0]).unwrap();
+        app.running = Some(Run {
+            mode: Mode::Video,
+            cancel: CancelToken::new(),
+            rows: HashMap::from([(app.video.items[0].id, made)]),
+        });
+    }
+
     #[test]
     fn video_refuses_audio_files_and_audio_takes_both() {
         let mut app = app();
@@ -1015,7 +1215,7 @@ mod tests {
             &[("a.mkv", true), ("song.flac", false)],
         );
         assert_eq!(app.video.items.len(), 1);
-        assert!(app.notice.as_ref().is_some_and(|n| n.action.is_some()));
+        assert_eq!(app.notice, Some(Notice::NoVideo(1)));
         add(
             &mut app,
             Mode::Audio,
@@ -1031,16 +1231,10 @@ mod tests {
         app.video_quality = Quality::Compact;
         app.audio_quality = Quality::Pcm;
         app.framing = Framing::Fill;
-        assert_eq!(
-            app.settings(Mode::Video).unwrap().quality(),
-            Quality::Compact
-        );
-        assert_eq!(app.settings(Mode::Video).unwrap().framing(), Framing::Fill);
+        let video = app.settings(Mode::Video).unwrap();
+        assert_eq!(video.quality(), Quality::Compact);
+        assert_eq!(video.framing(), Framing::Fill);
         assert_eq!(app.settings(Mode::Audio).unwrap().quality(), Quality::Pcm);
-        assert_eq!(
-            app.settings(Mode::Video).unwrap().quality(),
-            Quality::Compact
-        );
     }
 
     #[test]
@@ -1054,17 +1248,19 @@ mod tests {
         let chinese = SubtitleValue::Choice(SubtitleChoice::Track(3));
         let _ = app.update(Message::PickSubtitle(1, chinese));
         assert_eq!(app.video.items[1].subtitle, Some(SubtitleChoice::Track(3)));
-        assert!(
-            app.notice
-                .as_ref()
-                .is_some_and(|n| n.text.contains("1 episode"))
+        assert_eq!(
+            app.notice,
+            Some(Notice::Series {
+                applied: 1,
+                missed: 0
+            })
         );
 
         let off = SubtitleValue::Choice(SubtitleChoice::Off);
         let _ = app.update(Message::PickSubtitle(2, off));
         assert_eq!(app.video.items[0].subtitle, Some(SubtitleChoice::Track(3)));
-        let action = app.notice.as_ref().and_then(|n| n.action.clone()).unwrap();
-        let _ = app.update(*action.1);
+        let action = app.notice.as_ref().and_then(|n| n.action(Lang::En));
+        let _ = app.update(action.expect("offers the series").1);
         assert_eq!(app.video.items[0].subtitle, Some(SubtitleChoice::Off));
     }
 
@@ -1090,11 +1286,16 @@ mod tests {
         let _ = fresh.update(Message::DevicesFound(vec![psp.clone()]));
         assert_eq!(fresh.target, Target::Psp(psp.clone()));
 
-        let mut chosen = app();
         let folder = Target::Folder(PathBuf::from("/out"));
+        let mut chosen = app();
         let _ = chosen.update(Message::SetTarget(folder.clone()));
-        let _ = chosen.update(Message::DevicesFound(vec![psp]));
+        let _ = chosen.update(Message::DevicesFound(vec![psp.clone()]));
         assert_eq!(chosen.target, folder);
+
+        let mut turned_off = app();
+        let _ = turned_off.update(Message::SetAutoPsp(false));
+        let _ = turned_off.update(Message::DevicesFound(vec![psp]));
+        assert_eq!(turned_off.target, folder);
     }
 
     #[test]
@@ -1104,7 +1305,12 @@ mod tests {
         let made = app.made(Mode::Audio, &app.audio.items[0]).unwrap();
         app.audio.items[0].state = State::Done {
             result: PathBuf::from("/out/MUSIC/song.MP3"),
-            summary: String::new(),
+            outcome: Outcome {
+                folder: "MUSIC",
+                bytes: 1,
+                preserved: false,
+                subtitled: false,
+            },
             made,
         };
         assert!(app.pending(Mode::Audio).is_empty());
@@ -1115,5 +1321,75 @@ mod tests {
         );
         app.audio_quality = Quality::Compact;
         assert_eq!(app.pending(Mode::Audio).len(), 1);
+    }
+
+    #[test]
+    fn escape_closes_the_dialog_then_leaves_settings() {
+        let mut app = app();
+        let _ = app.update(Message::Key(Shortcut::Settings));
+        let _ = app.update(Message::Key(Shortcut::Guide));
+        assert_eq!(
+            (app.screen, app.dialog),
+            (Screen::Settings, Some(Dialog::Guide))
+        );
+        // Other shortcuts wait while a dialog is open.
+        let _ = app.update(Message::Key(Shortcut::Audio));
+        assert_eq!(app.mode, Mode::Video);
+        let _ = app.update(Message::Key(Shortcut::Escape));
+        assert_eq!((app.screen, app.dialog), (Screen::Settings, None));
+        let _ = app.update(Message::Key(Shortcut::Escape));
+        assert_eq!(app.screen, Screen::Queue);
+        let _ = app.update(Message::Key(Shortcut::Settings));
+        let _ = app.update(Message::Key(Shortcut::Audio));
+        assert_eq!((app.screen, app.mode), (Screen::Queue, Mode::Audio));
+    }
+
+    #[test]
+    fn closing_during_a_conversion_asks_first() {
+        let mut app = app();
+        add(&mut app, Mode::Video, &[("a.mkv", true)]);
+        start_run(&mut app);
+        let _ = app.update(Message::CloseRequested);
+        assert_eq!(app.dialog, Some(Dialog::ConfirmClose));
+        assert!(!app.running.as_ref().unwrap().cancel.is_cancelled());
+        let _ = app.update(Message::Key(Shortcut::Escape));
+        assert_eq!(app.dialog, None);
+        let _ = app.update(Message::StopAndClose);
+        assert!(app.running.as_ref().unwrap().cancel.is_cancelled());
+    }
+
+    #[test]
+    fn a_shortcut_does_not_stop_the_other_queue() {
+        let mut app = app();
+        add(&mut app, Mode::Video, &[("a.mkv", true)]);
+        start_run(&mut app);
+        let _ = app.update(Message::Key(Shortcut::Audio));
+        let _ = app.update(Message::Key(Shortcut::StartOrStop));
+        assert!(!app.running.as_ref().unwrap().cancel.is_cancelled());
+    }
+
+    #[test]
+    fn keys_map_to_shortcuts() {
+        use keyboard::{Key, Modifiers};
+        let character = |c: &str| Key::Character(c.into());
+        assert_eq!(
+            shortcut(&character("o"), Modifiers::COMMAND),
+            Some(Shortcut::AddFiles)
+        );
+        assert_eq!(
+            shortcut(&character("o"), Modifiers::COMMAND | Modifiers::SHIFT),
+            Some(Shortcut::AddFolder)
+        );
+        assert_eq!(shortcut(&character("o"), Modifiers::empty()), None);
+    }
+
+    #[test]
+    fn the_language_follows_the_system_until_chosen() {
+        let mut app = app();
+        assert_eq!(app.lang, Lang::En);
+        let _ = app.update(Message::SetLanguage(Language::Fixed(Lang::Ja)));
+        assert_eq!(app.lang, Lang::Ja);
+        let _ = app.update(Message::RestoreDefaults);
+        assert_eq!((app.language, app.lang), (Language::System, Lang::En));
     }
 }

@@ -1,4 +1,4 @@
-//! The text ffprobe prints for `-show_data`. Ports `hexdump_bytes()`.
+//! The text ffprobe prints for `-show_data`.
 
 /// Width of the hex column: eight groups of four digits and a space.
 const HEX_COLUMN: usize = 40;

@@ -1,7 +1,4 @@
 //! The PSP profile: every tunable constant of the converter, in one place.
-//!
-//! Mirrors the module constants at the top of `media.py`; the golden tests fail
-//! if [`REFS`] or [`BFRAMES`] drift from the Python values.
 
 use crate::plan::Quality;
 
@@ -16,9 +13,9 @@ pub const FAT32_BUDGET: f64 = 0.96;
 pub const VBV_BUFFER_BEST: u32 = 4000;
 /// x264 VBV buffer in kbit for the fixed bit rate presets.
 pub const VBV_BUFFER: u32 = 2000;
-/// Reference frames written. With [`BFRAMES`] this matches the structure Sony's
-/// own PSP transcoder used: two references, two consecutive B-frames and no
-/// B-pyramid. Use 1 and 0 for the most conservative stream.
+/// Reference frames written. With [`BFRAMES`] the stream has two references,
+/// two consecutive B-frames and no B-pyramid. Use 1 and 0 for the most
+/// conservative stream.
 pub const REFS: u32 = 2;
 /// Consecutive B-frames written.
 pub const BFRAMES: u32 = 2;
@@ -69,9 +66,9 @@ pub struct Preset {
 /// The `PRESETS` table.
 pub const fn preset(quality: Quality) -> Preset {
     let (video, ceiling, mp3) = match quality {
-        // Sony's own PSP encoder capped peaks at 4 Mbps.
+        // 4 Mbps is the highest peak written for the PSP.
         Quality::Best => (0, 4000, 320),
-        // ABR targets from the Media Manager video settings table.
+        // Average bit rate targets.
         Quality::High => (1400, 2000, 256),
         Quality::Balanced => (768, 1200, 192),
         Quality::Compact => (384, 900, 128),

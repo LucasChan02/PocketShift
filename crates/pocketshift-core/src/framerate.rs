@@ -1,4 +1,4 @@
-//! Choosing the output frame rate. Ports `frame_rate()` from `media.py`.
+//! Choosing the output frame rate.
 
 use serde::{Serialize, Serializer};
 

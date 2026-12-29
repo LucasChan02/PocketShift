@@ -1,4 +1,4 @@
-//! Structural PSP checks. Ports `matches_video()` and `validate()`.
+//! Structural PSP checks.
 
 use std::path::Path;
 

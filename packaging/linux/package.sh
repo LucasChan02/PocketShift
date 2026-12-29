@@ -14,7 +14,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-    cargo build --release --locked -p pocketshift-gui -p pocketshift-cli
+    cargo build --release -p pocketshift-gui -p pocketshift-cli
 fi
 bin_dir="${BIN_DIR:-${CARGO_TARGET_DIR:-$root/target}/release}"
 

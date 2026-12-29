@@ -1,6 +1,6 @@
 //! Showing results in the platform's file manager.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Opens the file manager with `path` selected (or its folder, where
@@ -29,4 +29,15 @@ pub fn open_folder(path: &Path) {
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = Command::new("xdg-open").arg(path).spawn();
     let _ = result;
+}
+
+/// The `LICENSES` folder of an installed package, if there is one.
+pub fn licenses_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let macos = dir.parent().map(|contents| contents.join("Resources"));
+    std::iter::once(dir.to_path_buf())
+        .chain(macos)
+        .map(|folder| folder.join("LICENSES"))
+        .find(|folder| folder.is_dir())
 }

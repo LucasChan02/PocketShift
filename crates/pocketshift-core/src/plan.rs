@@ -1,5 +1,4 @@
-//! Deciding what to do with one input file. Ports `Settings`, `Plan`,
-//! `sidecar_subtitle()` and `plan_for()`.
+//! Deciding what to do with one input file.
 //!
 //! Planning is pure: the same probe report, settings and capabilities always
 //! give the same plan.
@@ -28,7 +27,7 @@ macro_rules! choices {
             /// The accepted spellings, default first.
             pub const NAMES: &'static [&'static str] = &[$($text),+];
 
-            /// The spelling used by the command line and web interface.
+            /// The spelling used by the command line and saved settings.
             pub fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $text),+ }
             }

@@ -1,4 +1,4 @@
-//! Moving finished results into place. Ports `publish()` from `pocketshift.py`.
+//! Moving finished results into place.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;

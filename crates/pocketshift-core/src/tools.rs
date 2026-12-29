@@ -1,7 +1,4 @@
 //! Locating the FFmpeg executables and checking what they can do.
-//!
-//! Ports `check_tools()` from `media.py` and the `bin` directory lookup from
-//! `pocketshift.py`.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -143,7 +140,7 @@ mod tests {
         let listing = " ------\n V....D libx264rgb  libx264 H.264 RGB (codec h264)\n A....D aac_mf  AAC (codec aac)\n  E  psp   PSP MP4\n";
         assert!(lists_feature(listing, "libx264rgb"));
         assert!(lists_feature(listing, "psp"));
-        // "libx264" appears as a word in a description, as Python also accepts.
+        // "libx264" appears as a word in a description, which also counts.
         assert!(lists_feature(listing, "libx264"));
         assert!(!lists_feature(listing, "aac"));
     }

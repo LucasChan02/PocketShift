@@ -17,7 +17,7 @@ use pocketshift_core::tools::Tools;
 use pocketshift_core::tracks::Choices;
 use pocketshift_core::{Error, device};
 
-use crate::queue::FileInfo;
+use crate::queue::{Failure, FileInfo, Outcome};
 
 /// One file to convert.
 #[derive(Clone, Debug)]
@@ -35,12 +35,9 @@ pub enum Event {
     Done {
         id: u64,
         path: PathBuf,
-        folder: &'static str,
-        bytes: u64,
-        preserved: bool,
-        subtitled: bool,
+        outcome: Outcome,
     },
-    Failed(u64, String),
+    Failed(u64, Failure),
     /// The batch ended, finished or stopped.
     Finished,
 }
@@ -81,15 +78,17 @@ pub fn run(
             ) {
                 Ok(done) => send(Event::Done {
                     id: job.id,
-                    bytes: std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0),
-                    folder: done.plan.folder(),
-                    preserved: done.plan.preserved(),
-                    subtitled: done.plan.subtitled(),
+                    outcome: Outcome {
+                        folder: done.plan.folder(),
+                        bytes: std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0),
+                        preserved: done.plan.preserved(),
+                        subtitled: done.plan.subtitled(),
+                    },
                     path: done.path,
                 }),
                 Err(_) if cancel.is_cancelled() => break,
                 Err(Error::Cancelled) => break,
-                Err(error) => send(Event::Failed(job.id, error.to_string())),
+                Err(error) => send(Event::Failed(job.id, error.into())),
             }
         }
         send(Event::Finished);
@@ -101,7 +100,7 @@ pub fn run(
 pub fn probe(
     engine: Engine,
     rows: Vec<(u64, PathBuf)>,
-) -> impl Stream<Item = (u64, Result<FileInfo, String>)> {
+) -> impl Stream<Item = (u64, Result<FileInfo, Failure>)> {
     let (sender, receiver) = mpsc::unbounded();
     thread::spawn(move || {
         for (id, path) in rows {
@@ -114,7 +113,7 @@ pub fn probe(
                     },
                     tracks,
                 })
-                .map_err(|error| error.to_string());
+                .map_err(Failure::from);
             // The window has closed when nobody listens.
             if sender.unbounded_send((id, info)).is_err() {
                 break;
@@ -139,12 +138,29 @@ pub fn blocking<T: Send + 'static>(
     }
 }
 
+/// A working encoder and the version it reports.
+#[derive(Clone, Debug)]
+pub struct Encoder {
+    pub engine: Engine,
+    pub version: String,
+}
+
 /// Finds FFmpeg and checks its features.
-pub async fn start_engine() -> Result<Engine, String> {
+pub async fn start_engine() -> Result<Encoder, Failure> {
     blocking(|| {
-        let tools = Tools::locate().map_err(|error| error.to_string())?;
-        tools.check_features().map_err(|error| error.to_string())?;
-        Ok(Engine::new(tools))
+        let tools = Tools::locate()?;
+        tools.check_features()?;
+        // "ffmpeg version 9.1 Copyright …": the third word.
+        let version = tools
+            .version()?
+            .split_whitespace()
+            .nth(2)
+            .unwrap_or_default()
+            .to_owned();
+        Ok(Encoder {
+            engine: Engine::new(tools),
+            version,
+        })
     })
     .await
 }
@@ -189,7 +205,7 @@ mod tests {
     /// Converts a real file through the background worker when FFmpeg exists.
     #[test]
     fn batch_reports_progress_done_and_finished() {
-        let Ok(engine) = futures::executor::block_on(start_engine()) else {
+        let Ok(Encoder { engine, .. }) = futures::executor::block_on(start_engine()) else {
             eprintln!("skipped: FFmpeg not available");
             return;
         };
@@ -235,7 +251,10 @@ mod tests {
             e,
             Event::Done {
                 id: 1,
-                folder: "MUSIC",
+                outcome: Outcome {
+                    folder: "MUSIC",
+                    ..
+                },
                 ..
             }
         )));
@@ -245,7 +264,7 @@ mod tests {
 
     #[test]
     fn cancelled_batch_stops_before_the_next_file() {
-        let Ok(engine) = futures::executor::block_on(start_engine()) else {
+        let Ok(Encoder { engine, .. }) = futures::executor::block_on(start_engine()) else {
             return;
         };
         let cancel = CancelToken::new();

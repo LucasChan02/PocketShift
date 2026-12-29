@@ -1,5 +1,4 @@
 //! Optional FFmpeg features that improve quality when the build has them.
-//! Ports `capabilities()`.
 
 use std::time::Duration;
 

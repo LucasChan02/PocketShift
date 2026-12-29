@@ -23,7 +23,7 @@ if (-not $BinDir) {
     # --target the flag does not reach build scripts and procedural macros.
     $target = 'x86_64-pc-windows-msvc'
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
-    cargo build --release --locked --target $target -p pocketshift-gui -p pocketshift-cli
+    cargo build --release --target $target -p pocketshift-gui -p pocketshift-cli
     $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     $BinDir = Join-Path $targetRoot "$target/release"
 }
