@@ -156,7 +156,7 @@ texts! {
     select_font_file: "Select a font file…" | "選擇字型檔…" | "选择字体文件…" | "フォントファイルを選択…";
     save_to: "Save to" | "儲存到" | "保存到" | "保存先";
     select_folder: "Select a folder" | "選擇資料夾" | "选择文件夹" | "フォルダーを選択";
-    video_output: "MP4, 480 × 272, AAC audio and a thumbnail, in VIDEO." | "VIDEO 資料夾：MP4、480 × 272、AAC 音訊與縮圖。" | "VIDEO 文件夹：MP4、480 × 272、AAC 音频和缩略图。" | "VIDEO フォルダー：MP4、480 × 272、AAC 音声、サムネイル。";
+    video_output: "MP4, up to 480 × 272, AAC audio and a thumbnail, in VIDEO." | "VIDEO 資料夾：MP4、最大 480 × 272、AAC 音訊與縮圖。" | "VIDEO 文件夹：MP4、最大 480 × 272、AAC 音频和缩略图。" | "VIDEO フォルダー：MP4、最大 480 × 272、AAC 音声、サムネイル。";
     audio_output: "MP3, M4A or WAV, in MUSIC." | "MUSIC 資料夾：MP3、M4A 或 WAV。" | "MUSIC 文件夹：MP3、M4A 或 WAV。" | "MUSIC フォルダー：MP3、M4A、WAV。";
 
     // Advanced menu
@@ -172,6 +172,10 @@ texts! {
     sound_bit_rate: "Sound bit rate" | "聲音位元率" | "声音码率" | "音声ビットレート";
     bit_rate: "Bit rate" | "位元率" | "码率" | "ビットレート";
     encoder_speed: "Encoder speed" | "編碼速度" | "编码速度" | "エンコード速度";
+    tune: "Tune" | "調校" | "调校" | "チューン";
+    tune_none: "None" | "無" | "无" | "なし";
+    tune_film: "Film" | "電影" | "电影" | "映画";
+    tune_animation: "Animation" | "動畫" | "动画" | "アニメ";
     very_slow: "Very slow" | "極慢" | "极慢" | "非常に遅い";
     slower: "Slower" | "較慢" | "较慢" | "かなり遅い";
     slow: "Slow" | "慢" | "慢" | "遅い";

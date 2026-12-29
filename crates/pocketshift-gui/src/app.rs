@@ -1264,7 +1264,7 @@ mod tests {
     //! The workflow rules, driven by messages.
 
     use super::*;
-    use pocketshift_core::plan::MusicFormat;
+    use pocketshift_core::plan::{MusicFormat, Tune};
     use pocketshift_core::tracks::{AudioTrack, SubtitleTrack, Tracks};
 
     fn app() -> App {
@@ -1386,6 +1386,18 @@ mod tests {
         assert_eq!(app.audio_tuning.music_kbps, None);
         let _ = app.update(Message::Reset);
         assert_eq!(app.audio_tuning, Tuning::default());
+    }
+
+    #[test]
+    fn a_tune_replaces_the_preset_until_reset() {
+        let mut app = app();
+        add(&mut app, Mode::Video, &[("a.mkv", true)]);
+        let _ = app.update(Message::Tune(Knob::Tune(Tune::Film)));
+        assert_eq!(app.video_tuning.tune, Tune::Film);
+        assert_eq!(app.settings(Mode::Video).unwrap().tuning().tune, Tune::Film);
+        assert!(app.video_tuning.replaces_preset());
+        let _ = app.update(Message::Reset);
+        assert_eq!(app.video_tuning.tune, Tune::None);
     }
 
     #[test]

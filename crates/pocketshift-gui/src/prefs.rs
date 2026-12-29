@@ -65,6 +65,7 @@ pub struct Tuned {
     pub bframes: Option<u32>,
     pub music_kbps: Option<u32>,
     pub music_format: String,
+    pub tune: String,
 }
 
 impl Tuned {
@@ -85,6 +86,7 @@ impl Tuned {
             bframes: self.bframes,
             music_kbps: self.music_kbps,
             music_format: self.music_format.parse().unwrap_or_default(),
+            tune: self.tune.parse().unwrap_or_default(),
         }
         .sanitized()
     }
@@ -108,6 +110,7 @@ impl From<Tuning> for Tuned {
             bframes: tuning.bframes,
             music_kbps: tuning.music_kbps,
             music_format: tuning.music_format.as_str().into(),
+            tune: tuning.tune.as_str().into(),
         }
     }
 }

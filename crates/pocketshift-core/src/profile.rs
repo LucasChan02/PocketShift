@@ -13,12 +13,11 @@ pub const FAT32_BUDGET: f64 = 0.96;
 pub const VBV_BUFFER_BEST: u32 = 4000;
 /// x264 VBV buffer in kbit for the fixed bit rate presets.
 pub const VBV_BUFFER: u32 = 2000;
-/// Reference frames written. With [`BFRAMES`] the stream has two references,
-/// two consecutive B-frames and no B-pyramid. Use 1 and 0 for the most
-/// conservative stream.
-pub const REFS: u32 = 2;
+/// Reference frames written. Three references and one consecutive B-frame are
+/// the stream structure known to play on the PSP.
+pub const REFS: u32 = 3;
 /// Consecutive B-frames written.
-pub const BFRAMES: u32 = 2;
+pub const BFRAMES: u32 = 1;
 /// Longest distance between keyframes in frames.
 pub const KEYFRAME: u32 = 60;
 /// x264 CRF of the Best preset. Lower is better.
@@ -49,7 +48,7 @@ pub const SOUND_KBPS: [u32; 6] = [64, 96, 128, 160, 192, 256];
 pub const MUSIC_KBPS: [u32; 7] = [96, 128, 160, 192, 224, 256, 320];
 
 /// Audio sample rates the PSP accepts beside video.
-pub const AUDIO_RATES: [&str; 2] = ["44100", "48000"];
+pub const AUDIO_RATES: [&str; 6] = ["16000", "22050", "24000", "32000", "44100", "48000"];
 /// Size of the `.THM` thumbnail.
 pub const THUMBNAIL: (u32, u32) = (160, 120);
 /// Longest side of embedded cover art.

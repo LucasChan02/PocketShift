@@ -76,6 +76,10 @@ choices!(
     }
 );
 choices!(
+    /// x264 content tuning.
+    Tune { None = "none", Film = "film", Animation = "animation" }
+);
+choices!(
     /// File type of encoded music.
     MusicFormat { Mp3 = "mp3", Aac = "aac" }
 );
@@ -292,10 +296,15 @@ pub struct Plan {
     pub preserve_video: bool,
     /// The source is PQ or HLG and must be tone-mapped.
     pub hdr: bool,
+    /// The source uses BT.2020, which the PSP can't play, and is converted to
+    /// BT.709. True for HDR too.
+    pub bt2020: bool,
     /// HDR source without a matrix tag.
     pub assume_matrix: bool,
     /// HDR source without a primaries tag.
     pub assume_primaries: bool,
+    /// SDR BT.2020 source without a transfer tag.
+    pub assume_transfer: bool,
     /// Subtitles to burn in.
     pub subtitle: Option<Subtitle>,
     /// The subtitle is ASS or SSA, which places text itself.
@@ -355,6 +364,12 @@ impl Plan {
     /// The encoder values of this conversion.
     pub fn encoding(&self) -> Encoding {
         self.settings.tuning.encoding(self.settings.quality)
+    }
+
+    /// Picture size written: 480x272 when cropping to fill, otherwise the
+    /// largest even size fitting 480x272 at the source's display aspect.
+    pub fn output_size(&self) -> (u32, u32) {
+        output_size(self.display_size, self.settings.framing)
     }
 
     /// Whether the encode runs an analysis pass first.
@@ -440,6 +455,11 @@ pub fn plan_for(
             Some("smpte2084" | "arib-std-b67")
         )
     });
+    let bt2020 = hdr
+        || video.is_some_and(|v| {
+            v.color_primaries.as_deref() == Some("bt2020")
+                || matches!(v.color_space.as_deref(), Some("bt2020nc" | "bt2020c"))
+        });
 
     let subtitle = match video {
         Some(_) => burned_subtitle(report, settings, caps, sidecar, choices)?,
@@ -465,8 +485,9 @@ pub fn plan_for(
     let dvd_shaped = matches!(&subtitle, Some(Subtitle::Bitmap { stream, .. })
         if subtitle_codec(*stream) == Some("dvd_subtitle"));
     let anamorphic = video.is_some_and(|v| pixel_aspect(v) != 1.0);
+    let output = output_size(display, settings.framing);
     let picture_subtitle_height = (dvd_shaped && anamorphic && display.0 > 0).then(|| {
-        let height = 480.0 * f64::from(display.1) / f64::from(display.0);
+        let height = f64::from(output.0) * f64::from(display.1) / f64::from(display.0);
         (height / 2.0).round() as u32 * 2
     });
 
@@ -541,8 +562,10 @@ pub fn plan_for(
         preserve_aac,
         preserve_video,
         hdr,
-        assume_matrix: hdr && video.is_some_and(|v| untagged(&v.color_space)),
-        assume_primaries: hdr && video.is_some_and(|v| untagged(&v.color_primaries)),
+        bt2020,
+        assume_matrix: bt2020 && video.is_some_and(|v| untagged(&v.color_space)),
+        assume_primaries: bt2020 && video.is_some_and(|v| untagged(&v.color_primaries)),
+        assume_transfer: !hdr && bt2020 && video.is_some_and(|v| untagged(&v.color_transfer)),
         subtitle,
         styled_subtitle,
         font_attachments: if styled_subtitle {
@@ -552,14 +575,27 @@ pub fn plan_for(
         },
         display_size: display,
         picture_subtitle_height,
-        bt709_source: !hdr
+        bt709_source: !bt2020
             && video.is_some_and(|v| untagged(&v.color_space) && v.height.unwrap_or(0) >= 600),
         cover,
         audio_rate: match audio.and_then(|a| a.sample_rate.as_deref()) {
-            Some("44100") => 44_100,
+            Some(rate) if profile::AUDIO_RATES.contains(&rate) => rate.parse().unwrap_or(48_000),
             _ => 48_000,
         },
     })
+}
+
+/// Size written for a source displayed at `display`.
+fn output_size(display: (u32, u32), framing: Framing) -> (u32, u32) {
+    if framing == Framing::Fill || display.0 == 0 || display.1 == 0 {
+        return (480, 272);
+    }
+    let dar = f64::from(display.0) / f64::from(display.1);
+    let even = |side: f64| (2.0 * (side / 2.0).round()).max(2.0) as u32;
+    (
+        even(480.0_f64.min(272.0 * dar)),
+        even(272.0_f64.min(480.0 / dar)),
+    )
 }
 
 /// Attached files that are fonts.

@@ -11,7 +11,7 @@ use pocketshift_core::encode::{CancelToken, Engine, thumbnail_path};
 use pocketshift_core::info::inspect;
 use pocketshift_core::plan::{
     Effort, Framing, Mode, MusicFormat, Quality, Settings, Subtitle, SubtitleFont, SubtitleMode,
-    SubtitleSize,
+    SubtitleSize, Tune,
 };
 use pocketshift_core::tools::Tools;
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
@@ -221,6 +221,9 @@ fn hdr_video_is_tone_mapped() {
         dir.path(),
     );
     assert!(result.done.plan.hdr);
+    let info = inspect(&engine.tools, &result.done.path).unwrap();
+    assert_eq!(info.video[0].color_primaries.as_deref(), Some("bt709"));
+    assert_eq!(info.video[0].color_transfer.as_deref(), Some("bt709"));
 }
 
 #[test]
@@ -393,13 +396,16 @@ fn staging_locally_moves_the_pair_and_failures_are_reported() {
 
 /// The frame half a second in, as grey levels.
 fn frame(engine: &Engine, video: &Path) -> Vec<u8> {
+    let info = inspect(&engine.tools, video).unwrap();
+    let track = &info.video[0];
+    let (width, height) = (track.width.unwrap(), track.height.unwrap());
     let output = Command::new(&engine.tools.ffmpeg)
         .args(["-nostdin", "-v", "error", "-ss", "0.5", "-i"])
         .arg(video)
         .args(["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
         .output()
         .expect("ffmpeg starts");
-    assert_eq!(output.stdout.len(), 480 * 272);
+    assert_eq!(output.stdout.len(), (width * height) as usize);
     output.stdout
 }
 
@@ -816,4 +822,176 @@ fn music_as_aac_and_at_a_chosen_bit_rate() {
         &out,
     );
     assert!(!smaller.done.plan.preserved());
+}
+
+#[test]
+fn the_reference_video_shape_is_unpadded_main_with_three_refs_and_one_b_frame() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    for (size, expected) in [
+        ("1280x720", (480, 270)),
+        ("640x480", (362, 272)),
+        ("1920x1080", (480, 270)),
+    ] {
+        let source = dir.path().join(format!("{size}.mkv"));
+        clip(&engine, &source, size, &[]);
+        let output = convert(
+            &engine,
+            &source,
+            settings(Mode::Video, Quality::Best),
+            &dir.path().join(format!("out-{size}")),
+        );
+        let info = inspect(&engine.tools, &output.done.path).unwrap();
+        let video = &info.video[0];
+        assert_eq!(
+            (video.width, video.height),
+            (Some(expected.0), Some(expected.1)),
+            "{size}"
+        );
+        assert_eq!(video.profile.as_deref(), Some("Main"));
+        assert_eq!(video.level, Some(21), "{size}: auto level");
+        assert_eq!(video.h264_sps.as_ref().unwrap().max_num_ref_frames, 3);
+        assert_eq!(video.has_b_frames, Some(1));
+        assert_eq!(video.color_primaries.as_deref(), Some("bt709"));
+        assert_eq!(video.color_transfer.as_deref(), Some("bt709"));
+    }
+}
+
+#[test]
+fn tune_is_applied_and_the_source_frame_rate_is_kept() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    for (rate, tune) in [("60", Tune::Film), ("30", Tune::Animation)] {
+        let source = dir.path().join(format!("{rate}.mkv"));
+        let picture = format!("testsrc2=size=640x360:rate={rate}:duration=0.5");
+        ffmpeg(
+            &engine,
+            &source,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &picture,
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=sample_rate=48000:duration=0.5",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+            ],
+        );
+        let output = convert(
+            &engine,
+            &source,
+            settings(Mode::Video, Quality::Best)
+                .with_tuning(Tuning {
+                    tune,
+                    ..Tuning::default()
+                })
+                .unwrap(),
+            &dir.path().join(format!("out-{rate}")),
+        );
+        assert_eq!(output.done.plan.encoding().tune, tune);
+        let info = inspect(&engine.tools, &output.done.path).unwrap();
+        let expected = format!("{rate}/1");
+        assert_eq!(
+            info.video[0].avg_frame_rate.as_deref(),
+            Some(expected.as_str())
+        );
+    }
+}
+
+#[test]
+fn audio_sample_rates_the_psp_accepts_are_kept() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    for rate in ["16000", "22050", "24000", "32000", "44100", "48000"] {
+        let source = dir.path().join(format!("{rate}.mkv"));
+        ffmpeg(
+            &engine,
+            &source,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=25:duration=0.4",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("sine=sample_rate={rate}:duration=0.4"),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+            ],
+        );
+        let output = convert(
+            &engine,
+            &source,
+            settings(Mode::Video, Quality::Best)
+                .with_tuning(Tuning {
+                    effort: Some(Effort::Fast),
+                    ..Tuning::default()
+                })
+                .unwrap(),
+            &dir.path().join(format!("out-{rate}")),
+        );
+        let info = inspect(&engine.tools, &output.done.path).unwrap();
+        assert_eq!(
+            info.audio[0].sample_rate,
+            rate.parse::<u32>().ok(),
+            "{rate}"
+        );
+    }
+}
+
+#[test]
+fn sdr_bt2020_video_is_converted_to_bt709() {
+    let engine = require_engine!();
+    if !engine.context.caps.zscale {
+        eprintln!("skipped: no zscale");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("bt2020.mkv");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30:duration=0.5",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "bt709",
+            "-colorspace",
+            "bt2020nc",
+        ],
+    );
+    let result = convert(
+        &engine,
+        &source,
+        settings(Mode::Video, Quality::Best),
+        &dir.path().join("out"),
+    );
+    assert!(result.done.plan.bt2020);
+    let info = inspect(&engine.tools, &result.done.path).unwrap();
+    let video = &info.video[0];
+    assert_eq!(video.color_primaries.as_deref(), Some("bt709"));
+    assert_eq!(video.color_transfer.as_deref(), Some("bt709"));
+    assert_eq!(video.color_space.as_deref(), Some("smpte170m"));
 }

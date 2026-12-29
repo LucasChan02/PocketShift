@@ -9,7 +9,7 @@ PocketShift converts video and audio files for the PlayStation Portable. It runs
 - **Video** and **Audio** queues. Audio can also take the sound track out of a video.
 - Subtitle and audio track choice for each file. One subtitle choice applies to the whole series.
 - Burned-in subtitles in three sizes, in Noto Sans, IBM Plex Sans, a font on your computer or a font file.
-- **Advanced** sliders for bit rate, quality, encoder speed and stream structure, and MP3 or AAC music.
+- **Advanced** controls for bit rate, quality, encoder speed and tuning, and stream structure, plus MP3 or AAC music.
 - Save to a folder or straight to a connected PSP, without replacing files.
 - Interface in English, 繁體中文, 简体中文 and 日本語.
 
@@ -45,7 +45,7 @@ For a folder, copy its `VIDEO` and `MUSIC` folders to the top level of the PSP s
 
 ## Output
 
-- **Video:** MP4 (H.264 and AAC), 480 × 272, with a thumbnail. Best quality, or 1,400, 768 or 384 kbps.
+- **Video:** MP4 (H.264 Main and AAC), up to 480 × 272 at the source aspect ratio, with a thumbnail. Best quality, or 1,400, 768 or 384 kbps.
 - **Audio:** MP3, M4A or WAV. Compatible MP3 and AAC tracks can be copied without a new encode.
 - **Limits:** under 4 GB for each file, and under 6 h 30 min for a video.
 
@@ -57,6 +57,7 @@ Settings are chosen for PSP system software 6.6x. Playback on a real PSP is not 
 pocketshift-cli convert -m video "Movie.mkv" -o "PSP Export"
 pocketshift-cli convert -m audio "Concert.mkv"
 pocketshift-cli convert -m video --crf 18 --max-video-bitrate 6000 "Movie.mkv"
+pocketshift-cli convert -m video --tune animation "Anime.mkv"
 pocketshift-cli convert --help
 ```
 

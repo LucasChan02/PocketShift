@@ -2,7 +2,7 @@
 
 use iced::widget::{Space, button, column, row, slider};
 use iced::{Alignment, Element, Fill};
-use pocketshift_core::plan::{Effort, Mode, MusicFormat, Quality};
+use pocketshift_core::plan::{Effort, Mode, MusicFormat, Quality, Tune};
 use pocketshift_core::profile;
 use pocketshift_core::tuning::RateControl;
 
@@ -206,6 +206,7 @@ impl App {
                 |index| Knob::Effort(tune::EFFORTS[index as usize]),
                 idle,
             ))
+            .push(self.editor_tune(now.tune, idle))
             .push(self.dial(
                 lang.keyframe_interval(),
                 lang.frames(now.keyframe),
@@ -231,6 +232,22 @@ impl App {
                 idle,
             ));
         controls.into()
+    }
+
+    fn editor_tune(&self, tune: Tune, idle: bool) -> Element<'_, Message> {
+        let lang = self.lang;
+        let control = self.choose(
+            &[Tune::None, Tune::Film, Tune::Animation],
+            tune,
+            |tune| match tune {
+                Tune::None => lang.tune_none(),
+                Tune::Film => lang.tune_film(),
+                Tune::Animation => lang.tune_animation(),
+            },
+            |tune| Message::Tune(Knob::Tune(tune)),
+            idle,
+        );
+        self.field(lang.tune(), control).into()
     }
 
     fn music_controls(&self, idle: bool) -> Element<'_, Message> {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::caps::Capabilities;
 use crate::filters::{audio_filter, video_filter};
-use crate::plan::{MusicFormat, Plan, Quality};
+use crate::plan::{MusicFormat, Plan, Quality, Tune};
 use crate::probe::FORMAT_WHITELIST;
 use crate::profile::{COVER_SIZE, FAT32_BUDGET, MAX_FILE, THUMBNAIL};
 use crate::tuning::RateControl;
@@ -199,24 +199,26 @@ fn video_options(
     args.add(["-map", "[v]", "-c:v", "libx264"]);
     args.pair("-threads:v", ctx.threads.to_string());
     args.pair("-preset", encoding.effort.as_str());
-    args.add([
-        "-profile:v",
-        "main",
-        "-level:v",
-        "3.0",
-        "-pix_fmt",
-        "yuv420p",
-    ]);
+    if encoding.tune != Tune::None {
+        args.pair("-tune", encoding.tune.as_str());
+    }
+    args.add(["-profile:v", "main", "-pix_fmt", "yuv420p"]);
     args.pair("-refs", encoding.refs.to_string());
     args.pair("-bf", encoding.bframes.to_string());
     args.pair("-g", encoding.keyframe.to_string());
     args.add(["-coder", "ac"]);
-    // The PSP rejects B-pyramids and can glitch on weighted prediction.
-    let x264: &[&str] = if encoding.bframes != 0 {
-        &["aq-mode=3", "b-pyramid=none", "weightp=0"]
-    } else {
-        &["aq-mode=3", "weightp=0"]
-    };
+    // The PSP rejects B-pyramids and can glitch on weighted prediction. Its
+    // player also needs BT.709 primaries and transfer; libx264 writes them
+    // from these parameters.
+    let mut x264 = vec![
+        "aq-mode=3",
+        "weightp=0",
+        "colorprim=bt709",
+        "transfer=bt709",
+    ];
+    if encoding.bframes != 0 {
+        x264.push("b-pyramid=none");
+    }
     args.pair("-x264-params", x264.join(":"));
     match encoding.rate {
         RateControl::Quality(crf) => args.pair("-crf", crf.to_string()),
@@ -233,10 +235,18 @@ fn video_options(
     }
     args.pair("-maxrate:v", format!("{ceiling}k"));
     args.pair("-bufsize:v", format!("{}k", plan.vbv_buffer()));
-    args.add(["-colorspace", "smpte170m", "-color_range", "tv"]);
-    if plan.hdr {
-        args.add(["-color_trc", "bt709", "-color_primaries", "bt709"]);
-    }
+    // The PSP shows corrupted colours when BT.2020 is tagged, so every export
+    // is tagged BT.709 primaries and transfer with a BT.601 matrix.
+    args.add([
+        "-colorspace",
+        "smpte170m",
+        "-color_range",
+        "tv",
+        "-color_trc",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+    ]);
     Ok(())
 }
 

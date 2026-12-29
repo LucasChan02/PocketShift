@@ -12,7 +12,8 @@ use crate::{Error, Result};
 
 /// Common PSP profile checks for exports and quality-preserving remuxes. The
 /// stream may declare up to `refs` reference frames, and B-frames only when
-/// `bframes` is set.
+/// `bframes` is set. Any even picture up to 480x272 and H.264 level up to 5.2
+/// is accepted.
 pub fn matches_video(report: &ProbeReport, rate: FrameRate, refs: u32, bframes: bool) -> bool {
     let [video, audio] = report.streams.as_slice() else {
         return false;
@@ -30,10 +31,14 @@ pub fn matches_video(report: &ProbeReport, rate: FrameRate, refs: u32, bframes: 
         .is_some_and(|brand| brand == "MSNV")
         && is(&video.codec_name, "h264")
         && is(&video.profile, "Main")
-        && (10..=30).contains(&video.level.unwrap_or(0))
+        && (10..=52).contains(&video.level.unwrap_or(0))
         && is(&video.pix_fmt, "yuv420p")
-        && video.width == Some(480)
-        && video.height == Some(272)
+        && video
+            .width
+            .is_some_and(|width| width > 0 && width <= 480 && width % 2 == 0)
+        && video
+            .height
+            .is_some_and(|height| height > 0 && height <= 272 && height % 2 == 0)
         && is(&video.sample_aspect_ratio, "1:1")
         && video.has_b_frames.unwrap_or(0) <= i64::from(bframes)
         && is(&video.field_order, "progressive")
@@ -84,7 +89,10 @@ pub fn validate_report(report: &ProbeReport, plan: &Plan, size: u64) -> Result<(
             return Err(Error::TrackLengthsDiffer);
         }
         let encoding = plan.encoding();
+        let (width, height) = plan.output_size();
         valid = valid
+            && video.width == Some(width)
+            && video.height == Some(height)
             && plan.frame_rate.is_some_and(|rate| {
                 let (refs, bframes) = (encoding.declared_refs(), encoding.bframes > 0);
                 matches_video(report, rate, refs, bframes)

@@ -10,7 +10,7 @@ use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::{
-    Effort, Framing, Mode, MusicFormat, Quality, Settings, SubtitleMode, SubtitleSize,
+    Effort, Framing, Mode, MusicFormat, Quality, Settings, SubtitleMode, SubtitleSize, Tune,
 };
 use pocketshift_core::tools::{self, Tools};
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
@@ -129,6 +129,10 @@ struct AdvancedArgs {
     #[arg(long, value_parser = names(Effort::NAMES))]
     encoder_speed: Option<String>,
 
+    /// x264 content tuning
+    #[arg(long, default_value = "none", value_parser = names(Tune::NAMES))]
+    tune: String,
+
     /// Longest distance between keyframes, 30 to 300 frames
     #[arg(long, value_name = "FRAMES", value_parser = within(profile::KEYFRAMES))]
     keyframe_interval: Option<u32>,
@@ -171,6 +175,7 @@ impl AdvancedArgs {
             bframes: self.bframes,
             music_kbps,
             music_format: self.audio_format.parse()?,
+            tune: self.tune.parse()?,
         })
     }
 }

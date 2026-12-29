@@ -73,13 +73,18 @@ pub fn video_filter(
     // autorotation. Both dimensions must be even for 4:2:0.
     let fit = plan.settings.framing() == Framing::Fit;
     let bound = if fit { "min" } else { "max" };
-    let width = format!("max(2,2*round({bound}(480,272*dar)/2))");
-    let height = format!("max(2,2*round({bound}(272,480/dar)/2))");
-    let finish = if fit {
-        "pad=480:272:(ow-iw)/2:(oh-ih)/2:black"
+    let (target_width, target_height) = plan.output_size();
+    let (width, height) = if fit {
+        (target_width.to_string(), target_height.to_string())
     } else {
-        "crop=480:272"
+        (
+            format!("max(2,2*round({bound}(480,272*dar)/2))"),
+            format!("max(2,2*round({bound}(272,480/dar)/2))"),
+        )
     };
+    // The fit picture is already its final size; only a fill picture is cut
+    // back to the screen.
+    let finish = (!fit).then_some("crop=480:272");
     let head = format!("[0:{index}]bwdif=mode=send_frame:deint=interlaced");
     let mut chain = vec![head, format!("fps={rate}:start_time=0")];
     if plan.hdr {
@@ -104,6 +109,22 @@ pub fn video_filter(
             ]
             .map(String::from),
         );
+    } else if plan.bt2020 {
+        // SDR BT.2020 threatens the same playback failure as HDR's wide
+        // gamut, so convert it to BT.709 as well.
+        chain.push(format!(
+            "scale=w='{width}':h='{height}':flags=lanczos+accurate_rnd+full_chroma_int"
+        ));
+        if plan.assume_matrix {
+            chain.push("setparams=colorspace=bt2020nc".into());
+        }
+        if plan.assume_primaries {
+            chain.push("setparams=color_primaries=bt2020".into());
+        }
+        if plan.assume_transfer {
+            chain.push("setparams=color_trc=bt709".into());
+        }
+        chain.push("zscale=t=bt709:p=bt709:m=170m:r=limited:dither=error_diffusion".into());
     } else {
         // Standard-definition output uses the BT.601 matrix SD decoders assume.
         let matrix = if plan.bt709_source {
@@ -118,16 +139,16 @@ pub fn video_filter(
     }
     chain.extend(["setsar=1", "format=yuv420p"].map(String::from));
 
-    // Subtitles go on the finished 480x272 frame so that cropping can't cut
-    // them and letterboxing can't shrink them. The exception is ASS with Fit,
-    // drawn on the picture so that positioned signs stay where they belong.
+    // Subtitles go on the finished frame so that cropping can't cut them. The
+    // exception is ASS with Fit, drawn on the picture so that positioned signs
+    // stay where they belong.
     let text = match &plan.subtitle {
         Some(Subtitle::Text { order, .. }) => Some((source, Some(*order))),
         Some(Subtitle::File(file)) => Some((file.as_path(), None)),
         _ => None,
     };
     let on_picture = plan.styled_subtitle && fit;
-    if !on_picture {
+    if !on_picture && let Some(finish) = finish {
         chain.push(finish.to_owned());
     }
     let mut graph = chain.join(",").into_bytes();
@@ -154,7 +175,7 @@ pub fn video_filter(
             graph.extend(format!(":force_style={}", filter_escape(&style)).bytes());
         }
     }
-    if on_picture {
+    if on_picture && let Some(finish) = finish {
         graph.extend(format!(",{finish}").bytes());
     }
     if let Some(Subtitle::Bitmap { stream, .. }) = plan.subtitle {
@@ -163,7 +184,7 @@ pub fn video_filter(
             .map_or_else(|| "-2".to_owned(), |h| h.to_string());
         graph.extend(
             format!(
-                "[base];[0:{stream}]scale=480:{height}:flags=lanczos[sub];\
+                "[base];[0:{stream}]scale={target_width}:{height}:flags=lanczos[sub];\
                  [base][sub]overlay=x=(W-w)/2:y=H-h:eof_action=pass:repeatlast=0,format=yuv420p"
             )
             .bytes(),

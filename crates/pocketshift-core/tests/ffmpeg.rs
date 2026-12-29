@@ -138,7 +138,7 @@ fn summarizes_tracks_and_maps_the_frame_rate() {
     assert_eq!(info.output_stem, "Été clip");
     assert_eq!(info.video.len(), 1);
     assert!(info.audio.is_empty());
-    assert_eq!(info.video[0].output_frame_rate, FrameRate::Pal);
+    assert_eq!(info.video[0].output_frame_rate, FrameRate::FIFTY);
     assert!(info.duration > 0.0);
 }
 

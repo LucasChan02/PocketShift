@@ -1,7 +1,7 @@
 //! The controls of the Advanced menu: what each one changes, and the steps its
 //! slider offers.
 
-use pocketshift_core::plan::{Effort, MusicFormat, Quality};
+use pocketshift_core::plan::{Effort, MusicFormat, Quality, Tune};
 use pocketshift_core::profile;
 use pocketshift_core::tuning::{RateControl, Tuning};
 
@@ -49,6 +49,7 @@ pub enum Knob {
     Bframes(u32),
     Music(u32),
     Format(MusicFormat),
+    Tune(Tune),
 }
 
 impl Knob {
@@ -88,6 +89,7 @@ impl Knob {
             Self::Bframes(bframes) => tuning.bframes = Some(bframes),
             Self::Music(kbps) => tuning.music_kbps = Some(kbps),
             Self::Format(format) => tuning.music_format = format,
+            Self::Tune(tune) => tuning.tune = tune,
         }
         tuning.rate = tuning.rate.filter(|rate| *rate != preset.rate);
         tuning.peak_kbps = tuning.peak_kbps.filter(|v| *v != preset.peak_kbps);

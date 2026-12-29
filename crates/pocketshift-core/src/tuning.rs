@@ -3,7 +3,7 @@
 //! The ranges are those in [`profile`], which keep every file inside what the
 //! PSP is reported to play.
 
-use crate::plan::{Effort, MusicFormat, Quality};
+use crate::plan::{Effort, MusicFormat, Quality, Tune};
 use crate::profile::{self, preset};
 
 /// How the video bit rate is chosen.
@@ -36,6 +36,8 @@ pub struct Tuning {
     pub music_kbps: Option<u32>,
     /// File type of encoded music.
     pub music_format: MusicFormat,
+    /// x264 content tuning.
+    pub tune: Tune,
 }
 
 /// The values one encode uses.
@@ -57,6 +59,8 @@ pub struct Encoding {
     pub bframes: u32,
     /// MP3 or AAC rate of music in kbit/s.
     pub music_kbps: u32,
+    /// x264 content tuning.
+    pub tune: Tune,
 }
 
 impl Encoding {
@@ -90,6 +94,7 @@ impl Tuning {
                 .music_kbps
                 .filter(|kbps| profile::MUSIC_KBPS.contains(kbps)),
             music_format: self.music_format,
+            tune: self.tune,
         }
     }
 
@@ -129,6 +134,7 @@ impl Tuning {
             refs: self.refs.unwrap_or(profile::REFS),
             bframes: self.bframes.unwrap_or(profile::BFRAMES),
             music_kbps: self.music_kbps.unwrap_or(preset.mp3 as u32),
+            tune: self.tune,
         }
     }
 }
@@ -149,12 +155,14 @@ mod tests {
             music_kbps: Some(200),
             music_format: MusicFormat::Aac,
             effort: Some(Effort::Fast),
+            tune: Tune::Film,
         };
         assert_eq!(
             tuning.sanitized(),
             Tuning {
                 effort: Some(Effort::Fast),
                 music_format: MusicFormat::Aac,
+                tune: Tune::Film,
                 ..Tuning::default()
             }
         );

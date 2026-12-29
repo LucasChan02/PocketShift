@@ -10,10 +10,11 @@ use pocketshift_core::filters::filter_escape;
 use pocketshift_core::framerate::FrameRate;
 use pocketshift_core::h264::sps_from_dump;
 use pocketshift_core::naming::output_stem;
-use pocketshift_core::plan::{Plan, Settings, Subtitle, plan_for, sidecar_subtitle};
+use pocketshift_core::plan::{Plan, Settings, Subtitle, Tune, plan_for, sidecar_subtitle};
 use pocketshift_core::probe::{FORMAT_WHITELIST, ProbeReport};
 use pocketshift_core::profile::{AUDIO_RATES, BFRAMES, REFS};
 use pocketshift_core::tracks::Choices;
+use pocketshift_core::tuning::Tuning;
 use pocketshift_core::validate::validate_report;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -101,14 +102,20 @@ fn fixture_shape(plan: &Plan) -> Value {
         "video": plan.video,
         "audio": plan.audio,
         "duration": plan.duration,
-        "fps": plan.frame_rate.map_or("", FrameRate::as_ffmpeg),
+        "fps": plan.frame_rate.map_or_else(String::new, FrameRate::as_ffmpeg),
+        "output_size": plan.video.map(|_| {
+            let (width, height) = plan.output_size();
+            [width, height]
+        }),
         "title": plan.title,
         "preserve_mp3": plan.preserve_mp3,
         "preserve_aac": plan.preserve_aac,
         "preserve_video": plan.preserve_video,
         "hdr": plan.hdr,
+        "bt2020": plan.bt2020,
         "assume_matrix": plan.assume_matrix,
         "assume_primaries": plan.assume_primaries,
+        "assume_transfer": plan.assume_transfer,
         "subtitle": subtitle,
         "subtitle_order": order,
         "subtitle_text": text,
@@ -168,6 +175,56 @@ fn constants_match_fixtures() {
     assert_eq!((REFS, BFRAMES), (golden.refs, golden.bframes));
     assert_eq!(FORMAT_WHITELIST, golden.formats);
     assert_eq!(AUDIO_RATES.as_slice(), golden.audio_rates);
+}
+
+#[test]
+fn tuning_values_reach_the_command_line() {
+    let golden = golden();
+    let case = golden
+        .cases
+        .iter()
+        .find(|case| case.name == "reencode_high")
+        .unwrap();
+    let [mode, quality, framing, subtitles] = &case.settings;
+    let base = Settings::new(
+        mode.parse().unwrap(),
+        quality.parse().unwrap(),
+        framing.parse().unwrap(),
+        subtitles.parse().unwrap(),
+    )
+    .unwrap();
+    for tune in [Tune::Film, Tune::Animation] {
+        let settings = base
+            .clone()
+            .with_tuning(Tuning {
+                tune,
+                ..Tuning::default()
+            })
+            .unwrap();
+        let plan = plan_for(
+            &case.probe,
+            &case.filename,
+            &settings,
+            &golden.caps[&case.caps],
+            case.sidecar.clone(),
+            &Choices::default(),
+        )
+        .unwrap();
+        let target = PathBuf::from(format!("/out/pending{}", plan.extension()));
+        let args = strings(
+            command(
+                &golden.context(case),
+                &case.source,
+                &target,
+                &plan,
+                Stage::Single,
+            )
+            .unwrap(),
+        );
+        let at = args.iter().position(|arg| arg == "-tune").expect("-tune");
+        assert_eq!(args[at + 1], tune.as_str());
+        assert!(!args.iter().any(|arg| arg == "-level:v"));
+    }
 }
 
 #[test]
@@ -238,7 +295,7 @@ fn helpers_match_fixtures() {
     }
     for (input, wanted) in &golden.rates {
         let rate = FrameRate::from_rates(Some(input), None);
-        assert_eq!(rate.as_ffmpeg(), wanted, "{input:?}");
+        assert_eq!(&rate.as_ffmpeg(), wanted, "{input:?}");
     }
     for (input, wanted) in &golden.escapes {
         assert_eq!(&filter_escape(input), wanted, "{input:?}");
