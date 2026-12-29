@@ -6,7 +6,7 @@ PocketShift converts video and audio files for the players on a PlayStation Port
 
 ## Install
 
-Open the latest successful run of the **Build** workflow on GitHub Actions. Download the package for your computer from the **Artifacts** section.
+Download the package for your computer from the [latest release](https://github.com/LucasChan02/PocketShift/releases/latest).
 
 | System | Package | How to start |
 |---|---|---|
