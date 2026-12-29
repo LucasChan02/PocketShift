@@ -2,7 +2,7 @@
 //! button.
 
 use iced::widget::{Space, button, column, container, progress_bar, row, scrollable};
-use iced::{Alignment, Element, Fill, Length, Padding};
+use iced::{Alignment, Element, Fill, Padding};
 use pocketshift_core::plan::{Framing, Mode, Quality, SubtitleFont, SubtitleMode, SubtitleSize};
 
 use super::{ButtonStyle, Entry, bytes, rule, shorten};
@@ -44,7 +44,70 @@ fn quality_label(lang: Lang, mode: Mode, quality: Quality) -> String {
     }
 }
 
+/// What the subtitle font list offers.
+#[derive(Clone, PartialEq)]
+enum FontValue {
+    Font(SubtitleFont),
+    Browse,
+}
+
+/// The name of a font in the list.
+fn font_label(font: &SubtitleFont) -> String {
+    match font {
+        SubtitleFont::NotoTc => "Noto Sans TC".into(),
+        SubtitleFont::NotoSc => "Noto Sans SC".into(),
+        SubtitleFont::NotoJp => "Noto Sans JP".into(),
+        SubtitleFont::PlexTc => "IBM Plex Sans TC".into(),
+        SubtitleFont::PlexSc => "IBM Plex Sans SC".into(),
+        SubtitleFont::PlexJp => "IBM Plex Sans JP".into(),
+        SubtitleFont::Installed(family) => shorten(family, 36),
+        SubtitleFont::File(path) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            shorten(&name.to_string_lossy(), 36)
+        }
+    }
+}
+
 impl App {
+    /// The bundled fonts, a font file, then the fonts of this computer.
+    fn font_list(&self, idle: bool) -> Element<'_, Message> {
+        let entry = |font: SubtitleFont| {
+            let label = font_label(&font);
+            Entry::new(FontValue::Font(font), label)
+        };
+        let mut entries: Vec<Entry<FontValue>> =
+            SubtitleFont::BUNDLED.into_iter().map(entry).collect();
+        let bundled: Vec<String> = entries.iter().map(|e| e.label.clone()).collect();
+        let families = self
+            .families
+            .iter()
+            .filter(|name| !bundled.contains(name))
+            .map(|name| entry(SubtitleFont::Installed(name.clone())));
+        let selected = entry(self.subtitle_font.clone());
+        // A font file, or a family that is not listed, stays visible.
+        let listed = match &self.subtitle_font {
+            SubtitleFont::Installed(family) => self.families.contains(family),
+            SubtitleFont::File(_) => false,
+            _ => true,
+        };
+        if !listed {
+            entries.push(selected.clone());
+        }
+        entries.push(Entry::new(FontValue::Browse, self.lang.select_font_file()));
+        entries.extend(families);
+        self.select_scrolling(
+            entries,
+            selected,
+            |value| match value {
+                FontValue::Font(font) => Message::SetSubtitleFont(font),
+                FontValue::Browse => Message::BrowseSubtitleFont,
+            },
+            idle,
+            14.0,
+            320.0.into(),
+        )
+    }
+
     fn section<'a>(
         &self,
         title: &'a str,
@@ -169,27 +232,16 @@ impl App {
             Message::SetSubtitleSize,
             idle,
         );
-        let font = self.choose(
-            &[SubtitleFont::Tc, SubtitleFont::Sc, SubtitleFont::Jp],
-            self.subtitle_font,
-            |font| match font {
-                SubtitleFont::Tc => "Noto Sans TC",
-                SubtitleFont::Sc => "Noto Sans SC",
-                SubtitleFont::Jp => "Noto Sans JP",
-            },
-            Message::SetSubtitleFont,
-            idle,
-        );
         self.section(
             lang.subtitles(),
             column![
                 column![policy, self.hint(lang.subtitle_order())].spacing(6),
-                row![
-                    self.field(lang.size(), size).width(Length::FillPortion(2)),
-                    self.field(lang.font(), font).width(Length::FillPortion(3)),
+                self.field(lang.size(), size),
+                column![
+                    self.field(lang.font(), self.font_list(idle)),
+                    self.hint(lang.font_hint()),
                 ]
-                .spacing(12),
-                self.hint(lang.font_hint()),
+                .spacing(6),
             ],
         )
     }

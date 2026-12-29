@@ -9,9 +9,7 @@ use clap::{Args, Parser, Subcommand};
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
-use pocketshift_core::plan::{
-    Framing, Mode, Quality, Settings, SubtitleFont, SubtitleMode, SubtitleSize,
-};
+use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode, SubtitleSize};
 use pocketshift_core::tools::{self, Tools};
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
 use pocketshift_core::{Error, device, fonts, info, scan, series};
@@ -77,8 +75,9 @@ struct ConvertArgs {
     #[arg(long, default_value = "normal", value_parser = names(SubtitleSize::NAMES))]
     subtitle_size: String,
 
-    /// Bundled font: Traditional Chinese, Simplified Chinese or Japanese forms
-    #[arg(long, default_value = "tc", value_parser = names(SubtitleFont::NAMES))]
+    /// tc, sc or jp (Noto Sans CJK), plex-tc, plex-sc or plex-jp (IBM Plex),
+    /// an installed font family, or a font file
+    #[arg(long, default_value = "tc")]
     subtitle_font: String,
 
     /// Burn in the Nth subtitle track of each video, counted from 1
@@ -183,7 +182,7 @@ fn convert(args: &ConvertArgs) -> CliResult {
         let result = choices(&engine, file, args, matched.get(index)).and_then(|choices| {
             engine.convert(
                 file,
-                settings,
+                settings.clone(),
                 &choices,
                 &destination,
                 &mut progress,
@@ -368,5 +367,13 @@ fn doctor() -> CliResult {
             "absent   optional: Noto CJK font (system fonts are used)"
         )?,
     }
+    let plex = fonts::bundled_dir().is_some_and(|folder| {
+        [fonts::PLEX_TC, fonts::PLEX_SC, fonts::PLEX_JP]
+            .iter()
+            .flatten()
+            .all(|file| folder.join(file).is_file())
+    });
+    let state = if plex { "ok" } else { "absent" };
+    writeln!(out, "{state:<8} optional: IBM Plex Sans CJK fonts")?;
     Ok(ExitCode::SUCCESS)
 }

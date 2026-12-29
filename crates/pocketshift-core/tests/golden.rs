@@ -72,7 +72,7 @@ impl Golden {
         plan_for(
             &case.probe,
             &case.filename,
-            settings,
+            &settings,
             &self.caps[&case.caps],
             case.sidecar.clone(),
             &Choices::default(),
@@ -84,6 +84,7 @@ impl Golden {
             caps: self.caps[&case.caps],
             threads: self.threads,
             fonts: None,
+            font: None,
         }
     }
 }

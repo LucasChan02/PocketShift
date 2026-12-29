@@ -49,6 +49,8 @@ pub const TEXT_SUBTITLES: [&str; 17] = [
 /// Subtitle codecs that are pictures, drawn with the `overlay` filter.
 pub const BITMAP_SUBTITLES: [&str; 4] =
     ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
+/// Extensions of font files that can be chosen for subtitles.
+pub const FONT_FILES: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 /// Extensions of subtitle files looked for beside a video.
 pub const SIDECAR_SUBTITLES: [&str; 4] = ["ass", "ssa", "srt", "vtt"];
 

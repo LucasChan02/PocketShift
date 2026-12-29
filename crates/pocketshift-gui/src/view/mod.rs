@@ -182,6 +182,22 @@ impl App {
     where
         T: Clone + PartialEq + 'a,
     {
+        self.select_scrolling(options, selected, on_select, enabled, size, Length::Shrink)
+    }
+
+    /// A list whose menu is no taller than `menu_height`.
+    fn select_scrolling<'a, T>(
+        &self,
+        options: Vec<Entry<T>>,
+        selected: Entry<T>,
+        on_select: impl Fn(T) -> Message + 'a,
+        enabled: bool,
+        size: f32,
+        menu_height: Length,
+    ) -> Element<'a, Message>
+    where
+        T: Clone + PartialEq + 'a,
+    {
         let font = self.fonts().0;
         if !enabled {
             // Pick lists have no disabled state, so show the value as plain text.
@@ -203,6 +219,7 @@ impl App {
         .width(Fill)
         .padding(Padding::from([size - 4.0, 12.0]))
         .text_size(size)
+        .menu_height(menu_height)
         .style(theme::select)
         .menu_style(theme::select_menu)
         .into()

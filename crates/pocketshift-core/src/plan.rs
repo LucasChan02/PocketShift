@@ -3,6 +3,7 @@
 //! Planning is pure: the same probe report, settings and capabilities always
 //! give the same plan.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -66,11 +67,83 @@ choices!(
     /// Size of subtitle dialogue on the screen.
     SubtitleSize { Normal = "normal", Small = "small", Large = "large" }
 );
-choices!(
-    /// Regional face of the bundled font: Traditional Chinese, Simplified
-    /// Chinese or Japanese character forms.
-    SubtitleFont { Tc = "tc", Sc = "sc", Jp = "jp" }
-);
+/// The font of plain subtitles, and of styled ones whose own font can't be
+/// used.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SubtitleFont {
+    /// Noto Sans CJK with Traditional Chinese forms.
+    #[default]
+    NotoTc,
+    /// Noto Sans CJK with Simplified Chinese forms.
+    NotoSc,
+    /// Noto Sans CJK with Japanese forms.
+    NotoJp,
+    /// IBM Plex Sans TC.
+    PlexTc,
+    /// IBM Plex Sans SC.
+    PlexSc,
+    /// IBM Plex Sans JP.
+    PlexJp,
+    /// A family installed on this computer.
+    Installed(String),
+    /// A font file.
+    File(PathBuf),
+}
+
+impl SubtitleFont {
+    /// The fonts that packages include.
+    pub const BUNDLED: [Self; 6] = [
+        Self::NotoTc,
+        Self::NotoSc,
+        Self::NotoJp,
+        Self::PlexTc,
+        Self::PlexSc,
+        Self::PlexJp,
+    ];
+}
+
+/// The spelling used by the command line and saved settings: a short code for a
+/// bundled font, else the family name or the file path.
+impl fmt::Display for SubtitleFont {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotoTc => "tc",
+            Self::NotoSc => "sc",
+            Self::NotoJp => "jp",
+            Self::PlexTc => "plex-tc",
+            Self::PlexSc => "plex-sc",
+            Self::PlexJp => "plex-jp",
+            Self::Installed(family) => family,
+            Self::File(path) => return write!(f, "{}", path.display()),
+        })
+    }
+}
+
+impl FromStr for SubtitleFont {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        if let Some(bundled) = Self::BUNDLED.into_iter().find(|f| f.to_string() == text) {
+            return Ok(bundled);
+        }
+        let is_file = Path::new(text)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| {
+                profile::FONT_FILES
+                    .iter()
+                    .any(|known| e.eq_ignore_ascii_case(known))
+            });
+        if is_file {
+            Ok(Self::File(text.into()))
+        } else if text.trim().is_empty() || text.contains(',') {
+            // A comma would end the name in FFmpeg's style list.
+            Err(Error::UnknownSetting)
+        } else {
+            Ok(Self::Installed(text.to_owned()))
+        }
+    }
+}
 
 impl SubtitleSize {
     /// Font size on a 288-line script. Normal gives Latin capitals about 12 and
@@ -85,7 +158,7 @@ impl SubtitleSize {
 }
 
 /// The user's choices, already checked for consistency.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     mode: Mode,
     quality: Quality,
@@ -136,9 +209,9 @@ impl Settings {
     pub fn subtitle_size(&self) -> SubtitleSize {
         self.subtitle_size
     }
-    /// Requested bundled font face.
-    pub fn subtitle_font(&self) -> SubtitleFont {
-        self.subtitle_font
+    /// Requested subtitle font.
+    pub fn subtitle_font(&self) -> &SubtitleFont {
+        &self.subtitle_font
     }
     /// The same settings with another subtitle size and font.
     pub fn with_subtitle_style(mut self, size: SubtitleSize, font: SubtitleFont) -> Self {
@@ -287,7 +360,7 @@ pub fn sidecar_subtitle(source: &Path) -> Option<PathBuf> {
 pub fn plan_for(
     report: &ProbeReport,
     name: &str,
-    settings: Settings,
+    settings: &Settings,
     caps: &Capabilities,
     sidecar: Option<PathBuf>,
     choices: &Choices,
@@ -427,7 +500,7 @@ pub fn plan_for(
         audio: audio.map(|a| a.index),
         duration,
         frame_rate,
-        settings,
+        settings: settings.clone(),
         title,
         preserve_mp3,
         preserve_aac,
@@ -522,7 +595,7 @@ pub(crate) fn main_track<'a>(streams: &'a [Stream], kind: &str) -> Option<&'a St
 /// The file's own choice, else what the settings ask for.
 fn burned_subtitle(
     report: &ProbeReport,
-    settings: Settings,
+    settings: &Settings,
     caps: &Capabilities,
     sidecar: Option<PathBuf>,
     choices: &Choices,

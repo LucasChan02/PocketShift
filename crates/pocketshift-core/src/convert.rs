@@ -60,7 +60,7 @@ impl Engine {
         let plan = plan_for(
             &report,
             &name,
-            settings,
+            &settings,
             &self.context.caps,
             sidecar_subtitle(file),
             choices,

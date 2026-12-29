@@ -78,6 +78,10 @@ pub enum Error {
     #[error("The subtitle file is larger than 32 MB. Select a different file.")]
     SubtitleTooLarge,
 
+    /// A chosen font file cannot be read.
+    #[error("PocketShift cannot read the font file {0}.")]
+    FontUnreadable(String),
+
     /// Longer than the PSP can play.
     #[error("The video is longer than 6 h 30 min. Divide it into shorter parts.")]
     VideoTooLongForPsp,

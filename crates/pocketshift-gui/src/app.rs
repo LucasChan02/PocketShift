@@ -110,6 +110,8 @@ pub enum Notice {
     PspGoneToFolder,
     PspGone,
     Stopped,
+    /// A chosen font file that can't be used.
+    FontUnreadable(String),
     Saved {
         saved: usize,
         total: usize,
@@ -130,6 +132,7 @@ impl Notice {
             Self::PspGoneToFolder => lang.psp_gone_to_folder().into(),
             Self::PspGone => lang.psp_gone().into(),
             Self::Stopped => lang.stopped().into(),
+            Self::FontUnreadable(file) => lang.error(&Error::FontUnreadable(file.clone())),
             Self::Saved {
                 saved,
                 total,
@@ -176,8 +179,10 @@ pub struct App {
     pub language: Language,
     pub lang: Lang,
     system_lang: Lang,
-    /// The bundled Chinese and Japanese font is loaded.
-    cjk_font: bool,
+    /// The Chinese and Japanese interface fonts that have been loaded.
+    cjk_fonts: Vec<Lang>,
+    /// The font families installed on this computer, once listed.
+    pub families: Vec<String>,
     pub auto_psp: bool,
     pub open_when_done: bool,
     /// The queue on screen.
@@ -214,8 +219,12 @@ pub enum Message {
     EngineChecked(Result<Encoder, Failure>),
     DevicesFound(Vec<Psp>),
     PollDevices,
-    FontRead(Option<Vec<u8>>),
-    FontLoaded(bool),
+    /// The regular and semibold files of an interface font.
+    FontRead(Lang, Option<[Vec<u8>; 2]>),
+    FontLoaded(Lang, bool),
+    FamiliesListed(Vec<String>),
+    BrowseSubtitleFont,
+    SubtitleFontChosen(Option<PathBuf>),
     Key(Shortcut),
     Show(Screen),
     SetDialog(Option<Dialog>),
@@ -279,7 +288,8 @@ impl App {
             language,
             lang: language.resolve(system_lang),
             system_lang,
-            cjk_font: false,
+            cjk_fonts: Vec::new(),
+            families: Vec::new(),
             auto_psp: prefs.auto_psp,
             open_when_done: prefs.open_when_done,
             mode: prefs.mode.parse().unwrap_or_default(),
@@ -316,6 +326,10 @@ impl App {
             Task::perform(worker::start_engine(), Message::EngineChecked),
             Task::perform(worker::find_psps(), Message::DevicesFound),
             app.load_font(),
+            Task::perform(
+                worker::blocking(fonts::installed_families),
+                Message::FamiliesListed,
+            ),
         ];
         // Files given on the command line ("Open with", or dropped on the
         // executable) start in the queue on screen.
@@ -331,37 +345,45 @@ impl App {
     }
 
     /// The fonts for body text and for headings. Chinese and Japanese use the
-    /// bundled font, so that the computer's fallback can't pick the wrong
+    /// bundled fonts, so that the computer's fallback can't pick the wrong
     /// character shapes.
     pub fn fonts(&self) -> (Font, Font) {
         let family = match self.lang {
-            Lang::ZhTw => "Noto Sans CJK TC",
-            Lang::ZhCn => "Noto Sans CJK SC",
-            Lang::Ja => "Noto Sans CJK JP",
+            Lang::ZhTw => "IBM Plex Sans TC",
+            Lang::ZhCn => "IBM Plex Sans SC",
+            Lang::Ja => "IBM Plex Sans JP",
             Lang::En => return (theme::PLEX, theme::SEMIBOLD),
         };
-        if !self.cjk_font {
+        if !self.cjk_fonts.contains(&self.lang) {
             return (theme::PLEX, theme::SEMIBOLD);
         }
-        // The bundled file holds the Medium weight only.
-        let font = Font {
-            weight: Weight::Medium,
-            ..Font::with_name(family)
+        let regular = Font::with_name(family);
+        let semibold = Font {
+            weight: Weight::Semibold,
+            ..regular
         };
-        (font, font)
+        (regular, semibold)
     }
 
-    /// Reads the bundled font the first time a language needs it.
+    /// Reads a language's font the first time it is needed.
     fn load_font(&self) -> Task<Message> {
-        if self.lang == Lang::En || self.cjk_font {
+        let lang = self.lang;
+        let files = match lang {
+            Lang::ZhTw => fonts::PLEX_TC,
+            Lang::ZhCn => fonts::PLEX_SC,
+            Lang::Ja => fonts::PLEX_JP,
+            Lang::En => return Task::none(),
+        };
+        if self.cjk_fonts.contains(&lang) {
             return Task::none();
         }
         Task::perform(
-            worker::blocking(|| {
+            worker::blocking(move || {
                 let folder = fonts::bundled_dir()?;
-                std::fs::read(folder.join(fonts::BUNDLED_FILE)).ok()
+                let read = |file| std::fs::read(folder.join(file)).ok();
+                Some([read(files[0])?, read(files[1])?])
             }),
-            Message::FontRead,
+            move |bytes| Message::FontRead(lang, bytes),
         )
     }
 
@@ -417,7 +439,9 @@ impl App {
         };
         let settings = Settings::new(mode, self.quality(mode), framing, subtitles)?;
         Ok(match mode {
-            Mode::Video => settings.with_subtitle_style(self.subtitle_size, self.subtitle_font),
+            Mode::Video => {
+                settings.with_subtitle_style(self.subtitle_size, self.subtitle_font.clone())
+            }
             Mode::Audio => settings,
         })
     }
@@ -479,7 +503,7 @@ impl App {
             framing: self.framing.as_str().into(),
             subtitles: self.subtitles.as_str().into(),
             subtitle_size: self.subtitle_size.as_str().into(),
-            subtitle_font: self.subtitle_font.as_str().into(),
+            subtitle_font: self.subtitle_font.to_string(),
             audio_quality: self.audio_quality.as_str().into(),
             folder: self.folder.clone(),
             language: self.language.code().into(),
@@ -697,12 +721,42 @@ impl App {
             Message::PollDevices => {
                 return Task::perform(worker::find_psps(), Message::DevicesFound);
             }
-            Message::FontRead(Some(bytes)) => {
-                return iced::font::load(bytes).map(|result| Message::FontLoaded(result.is_ok()));
+            Message::FontRead(lang, Some([regular, semibold])) => {
+                return iced::font::load(regular)
+                    .then(move |_| iced::font::load(semibold.clone()))
+                    .map(move |result| Message::FontLoaded(lang, result.is_ok()));
             }
-            // Without the bundled font the computer's fonts are used.
-            Message::FontRead(None) => {}
-            Message::FontLoaded(loaded) => self.cjk_font = loaded,
+            // Without the bundled fonts the computer's fonts are used.
+            Message::FontRead(_, None) => {}
+            Message::FontLoaded(lang, loaded) => {
+                if loaded && !self.cjk_fonts.contains(&lang) {
+                    self.cjk_fonts.push(lang);
+                }
+            }
+            Message::FamiliesListed(families) => self.families = families,
+            Message::BrowseSubtitleFont => {
+                let title = self.lang.dialog_font();
+                let filter = self.lang.font();
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(title)
+                            .add_filter(filter, &profile::FONT_FILES)
+                            .pick_file()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::SubtitleFontChosen,
+                );
+            }
+            Message::SubtitleFontChosen(Some(file)) => {
+                let font = SubtitleFont::File(file);
+                match fonts::resolve(&font, None) {
+                    Ok(_) => return self.update(Message::SetSubtitleFont(font)),
+                    Err(_) => self.notice = Some(Notice::FontUnreadable(font.to_string())),
+                }
+            }
+            Message::SubtitleFontChosen(None) => {}
             Message::Key(pressed) => return self.key(pressed),
             Message::Show(screen) => self.screen = screen,
             Message::SetDialog(dialog) => self.dialog = dialog,

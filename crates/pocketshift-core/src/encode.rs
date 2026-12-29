@@ -16,8 +16,8 @@ use crate::charset::utf8_subtitle;
 use crate::command::{
     BuildContext, Stage, command, default_threads, extract_command, thumbnail_command,
 };
-use crate::fonts::{BUNDLED_FILE, FontSet, bundled_dir, face_name};
-use crate::plan::{Plan, Subtitle};
+use crate::fonts::{FontSet, bundled_dir, resolve};
+use crate::plan::{Plan, Subtitle, SubtitleFont};
 use crate::probe::positive_number;
 use crate::tools::Tools;
 use crate::validate::validate;
@@ -74,6 +74,7 @@ impl Engine {
             caps: Capabilities::detect(&tools),
             threads: default_threads(),
             fonts: bundled_dir(),
+            font: None,
         };
         Self { tools, context }
     }
@@ -137,6 +138,23 @@ impl Engine {
             Some(Subtitle::Text { stream, .. }) => (None, Some(*stream)),
             _ => return Ok(context),
         };
+        let chosen = resolve(plan.settings.subtitle_font(), self.context.fonts.as_deref())?;
+        context.font = chosen.as_ref().map(|face| face.name.clone());
+        // libass takes one font folder. A font file of the person's own, or
+        // fonts attached to the source, need one made for this conversion.
+        let own_file = matches!(plan.settings.subtitle_font(), SubtitleFont::File(_));
+        let attached = plan.styled_subtitle && !plan.font_attachments.is_empty();
+        let fonts = work.join("fonts");
+        std::fs::create_dir(&fonts)?;
+        if own_file || attached {
+            if let Some(file) = chosen.as_ref().and_then(|face| face.file.as_ref()) {
+                let to = fonts.join(file.file_name().unwrap_or_default());
+                if std::fs::hard_link(file, &to).is_err() {
+                    std::fs::copy(file, &to)?;
+                }
+            }
+            context.fonts = Some(fonts.clone());
+        }
         if !plan.styled_subtitle {
             if let Some(file) = file {
                 plan.subtitle = Some(Subtitle::File(utf8_subtitle(&file, work)?));
@@ -144,8 +162,6 @@ impl Engine {
             return Ok(context);
         }
 
-        let fonts = work.join("fonts");
-        std::fs::create_dir(&fonts)?;
         let extracted = work.join("track.ass");
         if stream.is_some() || !plan.font_attachments.is_empty() {
             let args = extract_command(source, &plan.font_attachments, &fonts, stream, &extracted)?;
@@ -159,31 +175,13 @@ impl Engine {
             Some(file) => utf8_subtitle(file, work)?,
             None => extracted,
         };
-        // libass takes one font folder, so attached fonts need the bundled one
-        // beside them.
-        if !plan.font_attachments.is_empty() {
-            if let Some(bundled) = &context.fonts {
-                let from = bundled.join(BUNDLED_FILE);
-                let to = fonts.join(BUNDLED_FILE);
-                if std::fs::hard_link(&from, &to).is_err() {
-                    std::fs::copy(&from, &to)?;
-                }
-            }
-            context.fonts = Some(fonts);
-        }
-
         let folders: Vec<&Path> = context.fonts.iter().map(PathBuf::as_path).collect();
         let available = FontSet::load(&folders);
-        let fallback = self
-            .context
-            .fonts
-            .as_ref()
-            .map(|_| face_name(plan.settings.subtitle_font()));
         let text = std::fs::read_to_string(&script)?;
         let restyled = restyle(
             &text,
             plan.settings.subtitle_size().points(),
-            fallback,
+            context.font.as_deref(),
             &mut |font, characters| available.usable(font, characters),
         );
         let adjusted = work.join("subtitle.ass");

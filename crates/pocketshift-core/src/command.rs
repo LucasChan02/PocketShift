@@ -22,6 +22,8 @@ pub struct BuildContext {
     pub threads: u32,
     /// Folder of fonts for libass, when the bundled font is available.
     pub fonts: Option<PathBuf>,
+    /// Name of the chosen subtitle font.
+    pub font: Option<String>,
 }
 
 /// Up to six threads, as many as there are processors.
@@ -178,7 +180,8 @@ fn video_options(
     let best = plan.settings.quality() == Quality::Best;
     let (rate, ceiling) = video_rates(plan)?;
     // A plan with video always has a frame rate.
-    let graph = video_filter(plan, source, ctx.fonts.as_deref()).ok_or(Error::NoVideoTrack)?;
+    let graph = video_filter(plan, source, ctx.fonts.as_deref(), ctx.font.as_deref())
+        .ok_or(Error::NoVideoTrack)?;
     args.pair("-filter_complex", graph);
     args.add(["-map", "[v]", "-c:v", "libx264"]);
     args.pair("-threads:v", ctx.threads.to_string());

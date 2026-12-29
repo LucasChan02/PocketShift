@@ -8,7 +8,7 @@ PocketShift converts video and audio files for the PlayStation Portable. It runs
 
 - **Video** and **Audio** queues. Audio can also take the sound track out of a video.
 - Subtitle and audio track choice for each file. One subtitle choice applies to the whole series.
-- Burned-in subtitles in three sizes, with Traditional Chinese, Simplified Chinese or Japanese character shapes.
+- Burned-in subtitles in three sizes, in Noto Sans, IBM Plex Sans, a font on your computer or a font file.
 - Save to a folder or straight to a connected PSP, without replacing files.
 - Interface in English, 繁體中文, 简体中文 and 日本語.
 
@@ -19,8 +19,17 @@ Get your package from the [latest release](https://github.com/LucasChan02/Pocket
 | System | Package |
 |---|---|
 | Windows 10 or 11, x64 | Setup program or ZIP |
-| Linux, x64 (glibc 2.35 or later) | `.tar.gz`, run `./PocketShift` |
+| Linux, x64 (glibc 2.35 or later) | `.deb`, `.rpm`, AppImage, Flatpak or `.tar.gz` |
 | macOS 11 or later, Apple silicon (best effort) | `.dmg` |
+
+On Linux, install or run the file you downloaded:
+
+```sh
+sudo apt install ./PocketShift-linux-x64.deb
+sudo dnf install ./PocketShift-linux-x64.rpm
+flatpak install --user ./PocketShift-linux-x64.flatpak
+chmod +x PocketShift-linux-x64.AppImage && ./PocketShift-linux-x64.AppImage
+```
 
 The programs are not signed. On Windows, select **More info**, then **Run anyway**. On macOS, select **Open Anyway** under **System Settings → Privacy & Security**.
 
@@ -48,6 +57,8 @@ pocketshift-cli convert -m video "Movie.mkv" -o "PSP Export"
 pocketshift-cli convert -m audio "Concert.mkv"
 pocketshift-cli convert --help
 ```
+
+In the AppImage, use `--cli` in place of `pocketshift-cli`. In the Flatpak, use `flatpak run --command=pocketshift-cli io.github.lucaschan02.PocketShift`.
 
 ## Build from source
 

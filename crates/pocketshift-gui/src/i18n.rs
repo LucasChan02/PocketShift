@@ -152,7 +152,8 @@ texts! {
     normal: "Normal" | "標準" | "标准" | "標準";
     large: "Large" | "大" | "大" | "大";
     font: "Font" | "字型" | "字体" | "フォント";
-    font_hint: "TC, SC and JP use Traditional Chinese, Simplified Chinese and Japanese character shapes." | "TC、SC、JP 分別採用繁體中文、簡體中文與日文字形。" | "TC、SC、JP 分别采用繁体中文、简体中文和日文字形。" | "TC・SC・JP は繁体字・簡体字・日本語の字形です。";
+    font_hint: "TC, SC and JP set the shapes of Chinese and Japanese characters. For Korean, use Noto Sans." | "TC、SC、JP 決定中文與日文的字形。韓文請使用 Noto Sans。" | "TC、SC、JP 决定中文和日文的字形。韩文请使用 Noto Sans。" | "TC・SC・JP で中国語と日本語の字形が変わります。韓国語には Noto Sans を使ってください。";
+    select_font_file: "Select a font file…" | "選擇字型檔…" | "选择字体文件…" | "フォントファイルを選択…";
     save_to: "Save to" | "儲存到" | "保存到" | "保存先";
     select_folder: "Select a folder" | "選擇資料夾" | "选择文件夹" | "フォルダーを選択";
     video_output: "MP4, 480 × 272, AAC audio and a thumbnail, in VIDEO." | "VIDEO 資料夾：MP4、480 × 272、AAC 音訊與縮圖。" | "VIDEO 文件夹：MP4、480 × 272、AAC 音频和缩略图。" | "VIDEO フォルダー：MP4、480 × 272、AAC 音声、サムネイル。";
@@ -221,6 +222,7 @@ texts! {
     dialog_add_folders: "Add folders" | "加入資料夾" | "添加文件夹" | "フォルダーを追加";
     dialog_save_to: "Save converted files to" | "轉換後的檔案儲存到" | "转换后的文件保存到" | "変換したファイルの保存先";
     dialog_subtitle: "Select a subtitle file" | "選擇字幕檔" | "选择字幕文件" | "字幕ファイルを選択";
+    dialog_font: "Select a font file" | "選擇字型檔" | "选择字体文件" | "フォントファイルを選択";
 }
 
 impl Lang {
@@ -533,6 +535,12 @@ impl Lang {
                 "無法讀取字幕檔 {}。",
                 "无法读取字幕文件 {}。",
                 "字幕ファイル {} を読み込めません。",
+            )
+            .replace("{}", file),
+            Error::FontUnreadable(file) => pick(
+                "無法讀取字型檔 {}。",
+                "无法读取字体文件 {}。",
+                "フォントファイル {} を読み込めません。",
             )
             .replace("{}", file),
             Error::SubtitleTooLarge => pick(

@@ -41,7 +41,7 @@ Copy-Item README.md $app
 
 $fonts = (New-Item -ItemType Directory -Force (Join-Path $app 'fonts')).FullName
 # Fetched by packaging/fonts/fetch.sh.
-Copy-Item vendor/fonts/NotoSansCJK-Medium.ttc $fonts
+Copy-Item vendor/fonts/*.ttc, vendor/fonts/*.otf $fonts
 Copy-Item design/*.txt, design/NOTICE.md, vendor/fonts/NotoSansCJK-OFL.txt $licenses
 Copy-Item "$ffmpeg/licenses/COPYING.GPLv3" (Join-Path $licenses 'FFmpeg-COPYING.GPLv3.txt')
 Copy-Item "$ffmpeg/licenses/LICENSE.md" (Join-Path $licenses 'FFmpeg-LICENSE.md')

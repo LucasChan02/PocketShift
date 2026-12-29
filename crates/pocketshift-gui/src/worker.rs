@@ -70,7 +70,7 @@ pub fn run(
             };
             match engine.convert(
                 &job.path,
-                settings,
+                settings.clone(),
                 &job.choices,
                 &destination,
                 &mut progress,

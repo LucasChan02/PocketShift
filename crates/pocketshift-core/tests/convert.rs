@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use pocketshift_core::Error;
 use pocketshift_core::convert::{Converted, Destination};
 use pocketshift_core::encode::{CancelToken, Engine, thumbnail_path};
 use pocketshift_core::info::inspect;
@@ -15,6 +14,7 @@ use pocketshift_core::plan::{
 };
 use pocketshift_core::tools::Tools;
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
+use pocketshift_core::{Error, fonts};
 
 fn engine() -> Option<Engine> {
     let tools = Tools::locate().ok()?;
@@ -367,7 +367,7 @@ fn staging_locally_moves_the_pair_and_failures_are_reported() {
     let done = engine
         .convert(
             &source,
-            settings,
+            settings.clone(),
             &Choices::default(),
             &destination,
             &mut |_| {},
@@ -389,8 +389,8 @@ fn staging_locally_moves_the_pair_and_failures_are_reported() {
     assert!(matches!(result, Err(Error::FileNotFound)));
 }
 
-/// Bright pixels in the frame half a second in: subtitle text on black.
-fn lit_pixels(engine: &Engine, video: &Path) -> usize {
+/// The frame half a second in, as grey levels.
+fn frame(engine: &Engine, video: &Path) -> Vec<u8> {
     let output = Command::new(&engine.tools.ffmpeg)
         .args(["-nostdin", "-v", "error", "-ss", "0.5", "-i"])
         .arg(video)
@@ -398,7 +398,83 @@ fn lit_pixels(engine: &Engine, video: &Path) -> usize {
         .output()
         .expect("ffmpeg starts");
     assert_eq!(output.stdout.len(), 480 * 272);
-    output.stdout.iter().filter(|&&level| level > 180).count()
+    output.stdout
+}
+
+/// Bright pixels in that frame: subtitle text on black.
+fn lit_pixels(engine: &Engine, video: &Path) -> usize {
+    frame(engine, video)
+        .iter()
+        .filter(|&&level| level > 180)
+        .count()
+}
+
+#[test]
+fn bundled_installed_and_chosen_fonts_are_the_ones_drawn() {
+    let engine = require_engine!();
+    let Some(folder) = fonts::bundled_dir() else {
+        eprintln!("skipped: needs the bundled fonts (packaging/fonts/fetch.sh)");
+        return;
+    };
+    if !engine.context.caps.subtitles {
+        eprintln!("skipped: FFmpeg has no libass");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("clip.mkv");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=640x360:r=30:d=1",
+            "-c:v",
+            "libx264",
+        ],
+    );
+    fs::write(
+        dir.path().join("clip.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nQuick brown fox 123 繁體中文\n",
+    )
+    .unwrap();
+    let render = |name: &str, font: SubtitleFont| {
+        let settings =
+            settings(Mode::Video, Quality::Best).with_subtitle_style(SubtitleSize::Large, font);
+        let output = convert(&engine, &source, settings, &dir.path().join(name));
+        assert!(lit_pixels(&engine, &output.done.path) > 100, "{name}");
+        frame(&engine, &output.done.path)
+    };
+    let differing = |a: &[u8], b: &[u8]| {
+        a.iter()
+            .zip(b)
+            .filter(|(a, b)| a.abs_diff(**b) > 96)
+            .count()
+    };
+
+    let noto = render("noto", SubtitleFont::NotoTc);
+    let plex = render("plex", SubtitleFont::PlexTc);
+    assert!(differing(&noto, &plex) > 100);
+
+    // A copy of the same font, picked as a file, from an awkward path.
+    let chosen = dir.path().join("my fonts [1], a;b").join("chosen.otf");
+    fs::create_dir(chosen.parent().unwrap()).unwrap();
+    fs::copy(folder.join(fonts::PLEX_TC[1]), &chosen).unwrap();
+    let from_file = render("file", SubtitleFont::File(chosen));
+    assert!(differing(&plex, &from_file) < 20);
+
+    let installed = fonts::installed_families();
+    let Some(family) = ["Courier New", "DejaVu Sans Mono", "Courier"]
+        .into_iter()
+        .find(|name| installed.iter().any(|family| family == name))
+    else {
+        eprintln!("skipped the installed font: no known family on this computer");
+        return;
+    };
+    let system = render("installed", SubtitleFont::Installed(family.into()));
+    assert!(differing(&noto, &system) > 100);
+    assert!(differing(&plex, &system) > 100);
 }
 
 #[test]
@@ -576,8 +652,8 @@ fn the_size_setting_changes_plain_and_styled_subtitles() {
 
     for source in [&plain, &styled] {
         let lit = [SubtitleSize::Small, SubtitleSize::Large].map(|size| {
-            let settings =
-                settings(Mode::Video, Quality::Best).with_subtitle_style(size, SubtitleFont::Sc);
+            let settings = settings(Mode::Video, Quality::Best)
+                .with_subtitle_style(size, SubtitleFont::NotoSc);
             let out = dir.path().join(size.as_str());
             let output = convert(&engine, source, settings, &out);
             assert!(output.done.plan.subtitled());
