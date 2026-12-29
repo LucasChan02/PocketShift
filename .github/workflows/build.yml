@@ -54,6 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bash packaging/linux/install-deps.sh
+      # The subtitle tests render with the bundled font.
+      - run: bash packaging/fonts/fetch.sh
       - uses: actions/download-artifact@v8
         with:
           name: ffmpeg-linux64
@@ -95,6 +97,7 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
+      - run: bash packaging/fonts/fetch.sh
       - run: bash packaging/linux/package.sh ffmpeg-dist dist
       - run: bash packaging/smoke-test.sh dist/stage/PocketShift/pocketshift-cli PocketShift/bin/ffmpeg
       - uses: actions/upload-artifact@v7
@@ -127,6 +130,8 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
+      - run: bash packaging/fonts/fetch.sh
+        shell: bash
       - run: ./packaging/windows/package.ps1 -FFmpegDir ffmpeg-dist
       - name: Smoke test
         shell: bash
@@ -182,6 +187,7 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
+      - run: bash packaging/fonts/fetch.sh
       - run: bash packaging/macos/package.sh ffmpeg-dist dist
       - name: Smoke test
         run: bash packaging/smoke-test.sh dist/stage/PocketShift.app/Contents/MacOS/pocketshift-cli PocketShift.app/Contents/Resources/bin/ffmpeg

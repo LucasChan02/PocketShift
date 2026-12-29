@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use crate::caps::Capabilities;
+use crate::fonts::face_name;
 use crate::plan::{Framing, Plan, Subtitle};
 
 /// Escapes a filter option value, then the filter graph, as FFmpeg documents.
@@ -58,9 +59,10 @@ fn os_string(bytes: Vec<u8>) -> OsString {
 
 /// The video filter graph, ending in the output label `[v]`.
 ///
-/// `source` is the absolute input path, needed to render its text subtitles.
+/// `source` is the absolute input path, needed to render its text subtitles,
+/// and `fonts` the folder holding the bundled font.
 /// Returns `None` for a plan without video.
-pub fn video_filter(plan: &Plan, source: &Path) -> Option<OsString> {
+pub fn video_filter(plan: &Plan, source: &Path, fonts: Option<&Path>) -> Option<OsString> {
     let index = plan.video?;
     let rate = plan.frame_rate?.as_ffmpeg();
     // Work from display aspect ratio, including anamorphic pixel sizes and
@@ -134,6 +136,20 @@ pub fn video_filter(plan: &Plan, source: &Path) -> Option<OsString> {
         let (w, h) = plan.display_size;
         if on_picture && w != 0 && h != 0 {
             graph.extend(format!(":original_size={w}x{h}").bytes());
+        }
+        if let Some(fonts) = fonts {
+            graph.extend_from_slice(b":fontsdir=");
+            graph.extend(escape_path(fonts));
+        }
+        // Plain text takes its whole look from here. ASS carries its own, which
+        // the engine adjusts in the script before this runs.
+        if !plan.styled_subtitle {
+            let mut style = fonts.map_or_else(String::new, |_| {
+                format!("FontName={},", face_name(plan.settings.subtitle_font()))
+            });
+            let size = plan.settings.subtitle_size().points();
+            style += &format!("Fontsize={size},Outline=1.2,MarginV=8");
+            graph.extend(format!(":force_style={}", filter_escape(&style)).bytes());
         }
     }
     if on_picture {

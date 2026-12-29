@@ -9,12 +9,14 @@ publish.workspace = true
 [dependencies]
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
+fontdb = "0.23"
 fs4.workspace = true
 regex = "1.13.2"
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+ttf-parser = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug"] }

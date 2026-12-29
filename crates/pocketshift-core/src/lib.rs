@@ -21,10 +21,12 @@
 //! | [`tracks`] | The audio and subtitle tracks to choose from |
 //! | [`series`] | Subtitle files, matched by episode |
 //! | [`charset`] | Converting subtitle files to UTF-8 |
+//! | [`ass`], [`fonts`] | Subtitle size and fonts |
 //! | [`naming`] | FAT-safe output names |
 //! | [`framerate`] | Mapping source frame rates to PSP cadences |
 //! | [`device`] | Finding mounted PSP storage |
 
+pub mod ass;
 pub mod caps;
 pub mod charset;
 pub mod command;
@@ -33,6 +35,7 @@ pub mod device;
 pub mod encode;
 mod error;
 pub mod filters;
+pub mod fonts;
 pub mod framerate;
 pub mod h264;
 pub mod info;

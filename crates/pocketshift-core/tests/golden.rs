@@ -85,6 +85,7 @@ impl Golden {
         BuildContext {
             caps: self.caps[&case.caps],
             threads: self.threads,
+            fonts: None,
         }
     }
 }

@@ -63,6 +63,27 @@ choices!(
     /// What to burn in when a file has no subtitle choice of its own.
     SubtitleMode { Default = "default", Off = "off" }
 );
+choices!(
+    /// Size of subtitle dialogue on the screen.
+    SubtitleSize { Normal = "normal", Small = "small", Large = "large" }
+);
+choices!(
+    /// Regional face of the bundled font: Traditional Chinese, Simplified
+    /// Chinese or Japanese character forms.
+    SubtitleFont { Tc = "tc", Sc = "sc", Jp = "jp" }
+);
+
+impl SubtitleSize {
+    /// Font size on a 288-line script. Normal gives Latin capitals about 12 and
+    /// Han characters about 15 pixels tall on the PSP.
+    pub fn points(self) -> u32 {
+        match self {
+            Self::Small => 22,
+            Self::Normal => 26,
+            Self::Large => 30,
+        }
+    }
+}
 
 /// The user's choices, already checked for consistency.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,6 +92,8 @@ pub struct Settings {
     quality: Quality,
     framing: Framing,
     subtitles: SubtitleMode,
+    subtitle_size: SubtitleSize,
+    subtitle_font: SubtitleFont,
 }
 
 impl Settings {
@@ -89,6 +112,8 @@ impl Settings {
             quality,
             framing,
             subtitles,
+            subtitle_size: SubtitleSize::default(),
+            subtitle_font: SubtitleFont::default(),
         })
     }
 
@@ -107,6 +132,20 @@ impl Settings {
     /// Requested subtitle handling.
     pub fn subtitles(&self) -> SubtitleMode {
         self.subtitles
+    }
+    /// Requested subtitle size.
+    pub fn subtitle_size(&self) -> SubtitleSize {
+        self.subtitle_size
+    }
+    /// Requested bundled font face.
+    pub fn subtitle_font(&self) -> SubtitleFont {
+        self.subtitle_font
+    }
+    /// The same settings with another subtitle size and font.
+    pub fn with_subtitle_style(mut self, size: SubtitleSize, font: SubtitleFont) -> Self {
+        self.subtitle_size = size;
+        self.subtitle_font = font;
+        self
     }
 }
 
@@ -162,6 +201,8 @@ pub struct Plan {
     pub subtitle: Option<Subtitle>,
     /// The subtitle is ASS or SSA, which places text itself.
     pub styled_subtitle: bool,
+    /// Font files attached to the source, loaded for styled subtitles.
+    pub font_attachments: Vec<u32>,
     /// Width and height as a player shows the source (after rotation and pixel
     /// shape), zero when unknown.
     pub display_size: (u32, u32),
@@ -397,6 +438,11 @@ pub fn plan_for(
         assume_primaries: hdr && video.is_some_and(|v| untagged(&v.color_primaries)),
         subtitle,
         styled_subtitle,
+        font_attachments: if styled_subtitle {
+            font_attachments(streams)
+        } else {
+            Vec::new()
+        },
         display_size: display,
         picture_subtitle_height,
         bt709_source: !hdr
@@ -407,6 +453,24 @@ pub fn plan_for(
             _ => 48_000,
         },
     })
+}
+
+/// Attached files that are fonts.
+fn font_attachments(streams: &[Stream]) -> Vec<u32> {
+    streams
+        .iter()
+        .filter(|s| s.codec_type.as_deref() == Some("attachment"))
+        .filter(|s| {
+            matches!(s.codec_name.as_deref(), Some("ttf" | "otf"))
+                || s.tags.get("mimetype").is_some_and(|mime| {
+                    let mime = mime.to_lowercase();
+                    mime.contains("font") || mime.contains("truetype") || mime.contains("opentype")
+                })
+        })
+        .map(|s| s.index)
+        // More than any real release carries.
+        .take(64)
+        .collect()
 }
 
 /// Width of a source pixel over its height; 1 when unknown.

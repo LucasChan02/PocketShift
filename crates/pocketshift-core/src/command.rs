@@ -14,12 +14,14 @@ use crate::profile::{BFRAMES, COVER_SIZE, FAT32_BUDGET, MAX_FILE, REFS, THUMBNAI
 use crate::{Error, Result};
 
 /// What commands depend on besides the plan.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct BuildContext {
     /// Optional features of the FFmpeg build.
     pub caps: Capabilities,
     /// Threads for decoding, filtering and x264.
     pub threads: u32,
+    /// Folder of fonts for libass, when the bundled font is available.
+    pub fonts: Option<PathBuf>,
 }
 
 /// Up to six threads, as many as there are processors.
@@ -176,7 +178,7 @@ fn video_options(
     let best = plan.settings.quality() == Quality::Best;
     let (rate, ceiling) = video_rates(plan)?;
     // A plan with video always has a frame rate.
-    let graph = video_filter(plan, source).ok_or(Error::NoVideoTrack)?;
+    let graph = video_filter(plan, source, ctx.fonts.as_deref()).ok_or(Error::NoVideoTrack)?;
     args.pair("-filter_complex", graph);
     args.add(["-map", "[v]", "-c:v", "libx264"]);
     args.pair("-threads:v", ctx.threads.to_string());
@@ -306,6 +308,39 @@ pub fn command(
     args.pair("-metadata", title);
     args.add(["-movflags", "+faststart", "-f", "psp"]);
     Ok(finish(args, &absolute(target)?))
+}
+
+/// Copies the source's attached fonts into `fonts` and, with `stream`, its
+/// subtitle track into `script`, in one read of the file.
+pub fn extract_command(
+    source: &Path,
+    attachments: &[u32],
+    fonts: &Path,
+    stream: Option<u32>,
+    script: &Path,
+) -> Result<Vec<OsString>> {
+    let mut args = Args::default();
+    args.add(["-nostdin", "-hide_banner", "-v", "error", "-y"]);
+    args.add(["-protocol_whitelist", "file"]);
+    args.pair("-format_whitelist", FORMAT_WHITELIST);
+    // Our own file names: names inside the source can't be trusted.
+    for index in attachments {
+        args.pair(
+            &format!("-dump_attachment:{index}"),
+            fonts.join(format!("attached{index}.ttf")),
+        );
+    }
+    args.pair("-i", absolute(source)?);
+    match stream {
+        Some(stream) => {
+            args.pair("-map", format!("0:{stream}"));
+            args.add(["-c:s", "copy"]);
+            args.0.push(script.into());
+        }
+        // FFmpeg needs an output; this one reads nothing further.
+        None => args.add(["-t", "0", "-f", "null", "-"]),
+    }
+    Ok(args.0)
 }
 
 /// A baseline JPEG from a representative frame near the start of `video`,

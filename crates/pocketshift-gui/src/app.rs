@@ -9,7 +9,9 @@ use iced::{Event, Subscription, Task, keyboard};
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
-use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode};
+use pocketshift_core::plan::{
+    Framing, Mode, Quality, Settings, SubtitleFont, SubtitleMode, SubtitleSize,
+};
 use pocketshift_core::series;
 use pocketshift_core::tracks::SubtitleChoice;
 
@@ -86,6 +88,8 @@ pub struct App {
     pub video_quality: Quality,
     pub framing: Framing,
     pub subtitles: SubtitleMode,
+    pub subtitle_size: SubtitleSize,
+    pub subtitle_font: SubtitleFont,
     pub audio_quality: Quality,
     pub folder: PathBuf,
     pub target: Target,
@@ -129,6 +133,8 @@ pub enum Message {
     SetQuality(Quality),
     SetFraming(Framing),
     SetSubtitles(SubtitleMode),
+    SetSubtitleSize(SubtitleSize),
+    SetSubtitleFont(SubtitleFont),
     SetTarget(Target),
     ChooseFolder,
     FolderChosen(Option<PathBuf>),
@@ -167,6 +173,8 @@ impl App {
             video_quality: quality(&prefs.video_quality),
             framing: prefs.framing.parse().unwrap_or_default(),
             subtitles: prefs.subtitles.parse().unwrap_or_default(),
+            subtitle_size: prefs.subtitle_size.parse().unwrap_or_default(),
+            subtitle_font: prefs.subtitle_font.parse().unwrap_or_default(),
             audio_quality: quality(&prefs.audio_quality),
             target: Target::Folder(prefs.folder.clone()),
             target_chosen: false,
@@ -268,7 +276,12 @@ impl App {
             Mode::Video => (self.framing, self.subtitles),
             Mode::Audio => (Framing::Fit, SubtitleMode::Off),
         };
-        Settings::new(mode, self.quality(mode), framing, subtitles).map_err(|e| e.to_string())
+        let settings = Settings::new(mode, self.quality(mode), framing, subtitles)
+            .map_err(|e| e.to_string())?;
+        Ok(match mode {
+            Mode::Video => settings.with_subtitle_style(self.subtitle_size, self.subtitle_font),
+            Mode::Audio => settings,
+        })
     }
 
     /// What converting `item` now would ask for.
@@ -303,6 +316,8 @@ impl App {
             video_quality: self.video_quality.as_str().into(),
             framing: self.framing.as_str().into(),
             subtitles: self.subtitles.as_str().into(),
+            subtitle_size: self.subtitle_size.as_str().into(),
+            subtitle_font: self.subtitle_font.as_str().into(),
             audio_quality: self.audio_quality.as_str().into(),
             folder: self.folder.clone(),
         }
@@ -623,6 +638,14 @@ impl App {
                 self.subtitles = subtitles;
                 self.save_prefs();
             }
+            Message::SetSubtitleSize(size) => {
+                self.subtitle_size = size;
+                self.save_prefs();
+            }
+            Message::SetSubtitleFont(font) => {
+                self.subtitle_font = font;
+                self.save_prefs();
+            }
             Message::SetTarget(target) => {
                 self.target = target;
                 self.target_chosen = true;
@@ -654,6 +677,8 @@ impl App {
                         self.video_quality = Quality::Best;
                         self.framing = Framing::Fit;
                         self.subtitles = SubtitleMode::Default;
+                        self.subtitle_size = SubtitleSize::default();
+                        self.subtitle_font = SubtitleFont::default();
                     }
                     Mode::Audio => self.audio_quality = Quality::Best,
                 }

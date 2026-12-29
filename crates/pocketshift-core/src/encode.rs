@@ -10,9 +10,13 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use crate::ass::restyle;
 use crate::caps::Capabilities;
 use crate::charset::utf8_subtitle;
-use crate::command::{BuildContext, Stage, command, default_threads, thumbnail_command};
+use crate::command::{
+    BuildContext, Stage, command, default_threads, extract_command, thumbnail_command,
+};
+use crate::fonts::{BUNDLED_FILE, FontSet, bundled_dir, face_name};
 use crate::plan::{Plan, Subtitle};
 use crate::probe::positive_number;
 use crate::tools::Tools;
@@ -69,6 +73,7 @@ impl Engine {
         let context = BuildContext {
             caps: Capabilities::detect(&tools),
             threads: default_threads(),
+            fonts: bundled_dir(),
         };
         Self { tools, context }
     }
@@ -87,17 +92,14 @@ impl Engine {
         cancel: &CancelToken,
     ) -> Result<()> {
         cancel.check()?;
-        // FFmpeg reads subtitle text as UTF-8; convert other encodings first.
-        let converted = tempfile::Builder::new()
+        let work = tempfile::Builder::new()
             .prefix("pocketshift-sub-")
             .tempdir()?;
         let mut plan = plan.clone();
-        if let Some(Subtitle::File(file)) = &plan.subtitle {
-            plan.subtitle = Some(Subtitle::File(utf8_subtitle(file, converted.path())?));
-        }
+        let context = self.prepare_subtitle(source, &mut plan, work.path(), cancel)?;
         let plan = &plan;
         let mut run = |stage: Stage<'_>, offset: f64, scale: f64| {
-            let args = command(&self.context, source, target, plan, stage)?;
+            let args = command(&context, source, target, plan, stage)?;
             let share = Share { offset, scale };
             self.run_ffmpeg(args, plan, share, progress, cancel)
         };
@@ -117,6 +119,77 @@ impl Engine {
         }
         progress(1.0);
         Ok(())
+    }
+
+    /// Readies a text subtitle inside `work`: other encodings become UTF-8, and
+    /// an ASS script gets the chosen size and fonts it can use. Returns the
+    /// context to build commands with.
+    fn prepare_subtitle(
+        &self,
+        source: &Path,
+        plan: &mut Plan,
+        work: &Path,
+        cancel: &CancelToken,
+    ) -> Result<BuildContext> {
+        let mut context = self.context.clone();
+        let (file, stream) = match &plan.subtitle {
+            Some(Subtitle::File(file)) => (Some(file.clone()), None),
+            Some(Subtitle::Text { stream, .. }) => (None, Some(*stream)),
+            _ => return Ok(context),
+        };
+        if !plan.styled_subtitle {
+            if let Some(file) = file {
+                plan.subtitle = Some(Subtitle::File(utf8_subtitle(&file, work)?));
+            }
+            return Ok(context);
+        }
+
+        let fonts = work.join("fonts");
+        std::fs::create_dir(&fonts)?;
+        let extracted = work.join("track.ass");
+        if stream.is_some() || !plan.font_attachments.is_empty() {
+            let args = extract_command(source, &plan.font_attachments, &fonts, stream, &extracted)?;
+            let share = Share {
+                offset: 0.0,
+                scale: 0.0,
+            };
+            self.run_ffmpeg(args, plan, share, &mut |_| {}, cancel)?;
+        }
+        let script = match &file {
+            Some(file) => utf8_subtitle(file, work)?,
+            None => extracted,
+        };
+        // libass takes one font folder, so attached fonts need the bundled one
+        // beside them.
+        if !plan.font_attachments.is_empty() {
+            if let Some(bundled) = &context.fonts {
+                let from = bundled.join(BUNDLED_FILE);
+                let to = fonts.join(BUNDLED_FILE);
+                if std::fs::hard_link(&from, &to).is_err() {
+                    std::fs::copy(&from, &to)?;
+                }
+            }
+            context.fonts = Some(fonts);
+        }
+
+        let folders: Vec<&Path> = context.fonts.iter().map(PathBuf::as_path).collect();
+        let available = FontSet::load(&folders);
+        let fallback = self
+            .context
+            .fonts
+            .as_ref()
+            .map(|_| face_name(plan.settings.subtitle_font()));
+        let text = std::fs::read_to_string(&script)?;
+        let restyled = restyle(
+            &text,
+            plan.settings.subtitle_size().points(),
+            fallback,
+            &mut |font, characters| available.usable(font, characters),
+        );
+        let adjusted = work.join("subtitle.ass");
+        std::fs::write(&adjusted, restyled)?;
+        plan.subtitle = Some(Subtitle::File(adjusted));
+        Ok(context)
     }
 
     /// A missing thumbnail never blocks playback, so failures only remove it.

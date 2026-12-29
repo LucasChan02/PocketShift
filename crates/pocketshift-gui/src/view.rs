@@ -9,7 +9,7 @@ use iced::widget::{
     row, scrollable, stack, text, tooltip,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding};
-use pocketshift_core::plan::{Framing, Mode, Quality, SubtitleMode};
+use pocketshift_core::plan::{Framing, Mode, Quality, SubtitleFont, SubtitleMode, SubtitleSize};
 use pocketshift_core::tracks::{AudioTrack, SubtitleChoice, SubtitleTrack};
 
 use crate::app::{App, EngineState, Message, SubtitleValue, Target};
@@ -59,6 +59,32 @@ impl fmt::Display for PolicyOption {
         f.write_str(match self.0 {
             SubtitleMode::Default => "Burn in when available",
             SubtitleMode::Off => "No subtitles",
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SizeOption(SubtitleSize);
+
+impl fmt::Display for SizeOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            SubtitleSize::Small => "Small",
+            SubtitleSize::Normal => "Normal",
+            SubtitleSize::Large => "Large",
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FontOption(SubtitleFont);
+
+impl fmt::Display for FontOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            SubtitleFont::Tc => "Noto Sans TC",
+            SubtitleFont::Sc => "Noto Sans SC",
+            SubtitleFont::Jp => "Noto Sans JP",
         })
     }
 }
@@ -838,6 +864,47 @@ impl App {
                         .size(12)
                         .color(token::TEXT_HELPER),
                 ),
+            );
+            let size = field(
+                "Subtitle size",
+                select(
+                    [
+                        SubtitleSize::Small,
+                        SubtitleSize::Normal,
+                        SubtitleSize::Large,
+                    ]
+                    .map(SizeOption)
+                    .to_vec(),
+                    SizeOption(self.subtitle_size),
+                    |o: SizeOption| Message::SetSubtitleSize(o.0),
+                    idle,
+                    14.0,
+                ),
+            );
+            let font = field(
+                "Subtitle font",
+                select(
+                    [SubtitleFont::Tc, SubtitleFont::Sc, SubtitleFont::Jp]
+                        .map(FontOption)
+                        .to_vec(),
+                    FontOption(self.subtitle_font),
+                    |o: FontOption| Message::SetSubtitleFont(o.0),
+                    idle,
+                    14.0,
+                ),
+            );
+            controls = controls.push(
+                column![
+                    row![
+                        size.width(Length::FillPortion(2)),
+                        font.width(Length::FillPortion(3))
+                    ]
+                    .spacing(12),
+                    text("TC: Traditional Chinese. SC: Simplified Chinese. JP: Japanese. An ASS file keeps its own font if that font has the characters.")
+                        .size(12)
+                        .color(token::TEXT_HELPER),
+                ]
+                .spacing(8),
             );
         }
 

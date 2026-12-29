@@ -1,6 +1,6 @@
 # PocketShift
 
-PocketShift converts video and audio files for the players on a PlayStation Portable (PSP). It is a desktop app for Windows, Linux and macOS. Each package includes FFmpeg, so you do not install anything else.
+PocketShift converts video and audio files for the players on a PlayStation Portable (PSP). It is a desktop app for Windows, Linux and macOS. Each package includes FFmpeg and a font for Chinese, Japanese and Korean subtitles, so you do not install anything else.
 
 ![PocketShift with four videos in the Video queue](docs/screenshot.png)
 
@@ -47,7 +47,26 @@ PocketShift looks for subtitle files beside the video and in folders named `Subs
 
 A later change on one row stays on that row. Select **Apply to series** to copy it to all episodes. The **Audio** list, which appears when a video has more than one audio track, works in the same way.
 
-PocketShift also reads subtitle files in GBK, Big5, Shift_JIS, EUC-KR and UTF-16. It can guess the encoding of a very short file wrongly, so check the first lines on the PSP. You cannot change the text size yet. Some Chinese, Japanese and Korean text can use an unexpected font. [docs/SUBTITLE_FONTS.md](docs/SUBTITLE_FONTS.md) describes these limits and the proposed changes.
+PocketShift also reads subtitle files in GBK, Big5, Shift_JIS, EUC-KR and UTF-16. It can guess the encoding of a very short file wrongly, so check the first lines on the PSP.
+
+### Subtitle size and font
+
+**Subtitle size** is **Small**, **Normal** or **Large**. Normal makes Latin capitals about 12 pixels and Chinese characters about 15 pixels tall on the PSP screen.
+
+**Subtitle font** selects a face of the bundled Noto Sans CJK font:
+
+- **Noto Sans TC** (default): Traditional Chinese forms
+- **Noto Sans SC**: Simplified Chinese forms
+- **Noto Sans JP**: Japanese forms
+
+Each face has the characters of all three languages, and Korean. They differ in the shape of some characters.
+
+Plain subtitles (SRT, WebVTT, MP4 text) always use the selected size and font. ASS and SSA files design their own layout, so PocketShift changes less:
+
+- It resizes the dialogue to your size. Text that the file places at a fixed point, such as a sign, keeps its size.
+- It keeps a font that the file names, if your computer or the video has it and it has the characters. Otherwise it uses the selected Noto face.
+
+Picture subtitles (PGS, DVD, DVB) do not change. [docs/SUBTITLE_FONTS.md](docs/SUBTITLE_FONTS.md) records the measurements behind these choices.
 
 ## Put the files on the PSP
 
@@ -104,6 +123,7 @@ pocketshift-cli convert -m audio "Concert.mkv" "Albums"
 pocketshift-cli convert -m video --subtitle-file "subs/Show 01.sc.ass" "Season 1"
 pocketshift-cli convert -m video --subtitle-track 2 --audio-track 1 "Film.mkv"
 pocketshift-cli convert -m video -q high --framing fill --subtitles off "Clip.mov"
+pocketshift-cli convert -m video --subtitle-size large --subtitle-font sc "Film.mkv"
 pocketshift-cli convert -m video --psp "Season 1"
 pocketshift-cli devices
 pocketshift-cli doctor
@@ -121,6 +141,7 @@ PocketShift searches folders, including their subfolders. In video mode it skips
 | `crates/pocketshift-gui` | The desktop app, built with [Iced](https://iced.rs) in the style of IBM Carbon |
 
 ```sh
+bash packaging/fonts/fetch.sh   # the bundled subtitle font, once
 cargo run -p pocketshift-gui --release
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

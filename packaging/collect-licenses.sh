@@ -11,6 +11,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 
 mkdir -p "$dest"
 cp "$root"/design/*.txt "$root/design/NOTICE.md" "$dest/"
+cp "$root/vendor/fonts/NotoSansCJK-OFL.txt" "$dest/"
 cp "$ffmpeg_dist/licenses/COPYING.GPLv3" "$dest/FFmpeg-COPYING.GPLv3.txt"
 cp "$ffmpeg_dist/licenses/LICENSE.md" "$dest/FFmpeg-LICENSE.md"
 {

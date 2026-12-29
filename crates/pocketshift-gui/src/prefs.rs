@@ -15,6 +15,8 @@ pub struct Prefs {
     pub video_quality: String,
     pub framing: String,
     pub subtitles: String,
+    pub subtitle_size: String,
+    pub subtitle_font: String,
     pub audio_quality: String,
     pub folder: PathBuf,
 }
@@ -26,6 +28,8 @@ impl Default for Prefs {
             video_quality: "best".into(),
             framing: "fit".into(),
             subtitles: "default".into(),
+            subtitle_size: "normal".into(),
+            subtitle_font: "tc".into(),
             audio_quality: "best".into(),
             folder: default_folder(),
         }

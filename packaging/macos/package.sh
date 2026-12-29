@@ -27,7 +27,8 @@ stage="$out/stage"
 app="$stage/PocketShift.app"
 contents="$app/Contents"
 rm -rf "$stage"
-mkdir -p "$contents/MacOS" "$contents/Resources/bin"
+mkdir -p "$contents/MacOS" "$contents/Resources/bin" "$contents/Resources/fonts"
+install -m 644 vendor/fonts/NotoSansCJK-Medium.ttc "$contents/Resources/fonts/"
 
 sed -e "s/@VERSION@/$version/g" -e "s/@MINOS@/$MACOSX_DEPLOYMENT_TARGET/g" \
     packaging/macos/Info.plist.in > "$contents/Info.plist"

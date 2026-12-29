@@ -9,10 +9,12 @@ use clap::{Args, Parser, Subcommand};
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
-use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode};
+use pocketshift_core::plan::{
+    Framing, Mode, Quality, Settings, SubtitleFont, SubtitleMode, SubtitleSize,
+};
 use pocketshift_core::tools::{self, Tools};
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
-use pocketshift_core::{Error, device, info, scan, series};
+use pocketshift_core::{Error, device, fonts, info, scan, series};
 use serde::Serialize;
 
 /// Convert video and audio files for the PlayStation Portable.
@@ -26,7 +28,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Convert files and folders
-    Convert(ConvertArgs),
+    Convert(Box<ConvertArgs>),
     /// Print what PocketShift reads from a media file, as JSON
     Probe {
         /// A local audio or video file
@@ -71,6 +73,14 @@ struct ConvertArgs {
     #[arg(long, value_name = "FILE", conflicts_with = "subtitle_track")]
     subtitle_file: Option<PathBuf>,
 
+    /// Size of text subtitles
+    #[arg(long, default_value = "normal", value_parser = names(SubtitleSize::NAMES))]
+    subtitle_size: String,
+
+    /// Bundled font: Traditional Chinese, Simplified Chinese or Japanese forms
+    #[arg(long, default_value = "tc", value_parser = names(SubtitleFont::NAMES))]
+    subtitle_font: String,
+
     /// Burn in the Nth subtitle track of each video, counted from 1
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     subtitle_track: Option<u32>,
@@ -111,7 +121,8 @@ fn convert(args: &ConvertArgs) -> CliResult {
         args.quality.parse()?,
         args.framing.parse()?,
         args.subtitles.parse()?,
-    )?;
+    )?
+    .with_subtitle_style(args.subtitle_size.parse()?, args.subtitle_font.parse()?);
 
     // Stop FFmpeg and remove temporary files instead of dying mid-write.
     let cancel = CancelToken::new();
@@ -345,6 +356,17 @@ fn doctor() -> CliResult {
     ] {
         let state = if available { "ok" } else { "absent" };
         writeln!(out, "{state:<8} optional: {name}")?;
+    }
+    match fonts::bundled_dir() {
+        Some(folder) => writeln!(
+            out,
+            "ok       optional: Noto CJK font ({})",
+            folder.display()
+        )?,
+        None => writeln!(
+            out,
+            "absent   optional: Noto CJK font (system fonts are used)"
+        )?,
     }
     Ok(ExitCode::SUCCESS)
 }

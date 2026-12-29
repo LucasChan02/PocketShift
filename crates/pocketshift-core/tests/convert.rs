@@ -10,7 +10,9 @@ use pocketshift_core::Error;
 use pocketshift_core::convert::{Converted, Destination};
 use pocketshift_core::encode::{CancelToken, Engine, thumbnail_path};
 use pocketshift_core::info::inspect;
-use pocketshift_core::plan::{Framing, Mode, Quality, Settings, Subtitle, SubtitleMode};
+use pocketshift_core::plan::{
+    Framing, Mode, Quality, Settings, Subtitle, SubtitleFont, SubtitleMode, SubtitleSize,
+};
 use pocketshift_core::tools::Tools;
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
 
@@ -509,4 +511,79 @@ fn a_chosen_audio_track_and_subtitle_track_are_used() {
         done.plan.subtitle,
         Some(Subtitle::Text { order: 1, .. })
     ));
+}
+
+#[test]
+fn the_size_setting_changes_plain_and_styled_subtitles() {
+    let engine = require_engine!();
+    if !engine.context.caps.subtitles || engine.context.fonts.is_none() {
+        eprintln!("skipped: needs libass and the bundled font (packaging/fonts/fetch.sh)");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let black = ["-f", "lavfi", "-i", "color=black:s=1280x720:r=30:d=1"];
+    let plain = dir.path().join("plain.mkv");
+    ffmpeg(
+        &engine,
+        &plain,
+        &[&black[..], &["-c:v", "libx264"]].concat(),
+    );
+    fs::write(
+        dir.path().join("plain.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\n繁體中文字幕測試\n",
+    )
+    .unwrap();
+
+    // A 1080-line script with tiny dialogue in a font nobody has, stored in an
+    // MKV with an attached file, so the track and fonts must be extracted.
+    let script = dir.path().join("track.ass");
+    fs::write(
+        &script,
+        "[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, Alignment, MarginV\n\
+         Style: Default,No Such Font 7431,24,&H00FFFFFF,2,30\n\n[Events]\n\
+         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+         Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,繁體中文字幕測試\n",
+    )
+    .unwrap();
+    let attached = dir.path().join("attached.bin");
+    fs::write(&attached, b"not really a font").unwrap();
+    let styled = dir.path().join("styled.mkv");
+    let script_path = script.to_str().unwrap().to_owned();
+    let attached_path = attached.to_str().unwrap().to_owned();
+    ffmpeg(
+        &engine,
+        &styled,
+        &[
+            &black[..],
+            &[
+                "-i",
+                &script_path,
+                "-map",
+                "0",
+                "-map",
+                "1",
+                "-c:v",
+                "libx264",
+                "-c:s",
+                "ass",
+            ],
+            &["-disposition:s:0", "default", "-attach", &attached_path],
+            &["-metadata:s:t", "mimetype=application/x-truetype-font"],
+        ]
+        .concat(),
+    );
+
+    for source in [&plain, &styled] {
+        let lit = [SubtitleSize::Small, SubtitleSize::Large].map(|size| {
+            let settings =
+                settings(Mode::Video, Quality::Best).with_subtitle_style(size, SubtitleFont::Sc);
+            let out = dir.path().join(size.as_str());
+            let output = convert(&engine, source, settings, &out);
+            assert!(output.done.plan.subtitled());
+            lit_pixels(&engine, &output.done.path)
+        });
+        assert!(lit[0] > 100, "{}: {lit:?}", source.display());
+        assert!(lit[1] > lit[0] * 13 / 10, "{}: {lit:?}", source.display());
+    }
 }
