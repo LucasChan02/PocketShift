@@ -2,7 +2,9 @@
 
 use iced::border::Radius;
 use iced::font::Weight;
-use iced::widget::{button, container, pick_list, progress_bar, scrollable, svg, toggler};
+use iced::widget::{
+    button, container, pick_list, progress_bar, scrollable, slider as range, svg, toggler,
+};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, color, overlay};
 
 /// The IBM Plex Sans family bundled with the app.
@@ -371,6 +373,26 @@ pub fn select_menu(_: &Theme) -> overlay::menu::Style {
             color: Color::from_rgba8(0, 0, 0, 0.3),
             offset: Vector::new(0.0, 2.0),
             blur_radius: 6.0,
+        },
+    }
+}
+
+/// Carbon's slider: a thin track, filled up to a round handle.
+pub fn slider(_: &Theme, status: range::Status) -> range::Style {
+    let held = !matches!(status, range::Status::Active);
+    range::Style {
+        rail: range::Rail {
+            backgrounds: (TEXT_PRIMARY.into(), LAYER_03.into()),
+            width: 2.0,
+            border: square(0.0, Color::TRANSPARENT),
+        },
+        handle: range::Handle {
+            shape: range::HandleShape::Circle {
+                radius: if held { 8.0 } else { 7.0 },
+            },
+            background: TEXT_PRIMARY.into(),
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
         },
     }
 }

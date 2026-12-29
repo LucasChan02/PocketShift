@@ -12,6 +12,7 @@ mod prefs;
 mod queue;
 mod system;
 mod theme;
+mod tune;
 mod view;
 mod worker;
 

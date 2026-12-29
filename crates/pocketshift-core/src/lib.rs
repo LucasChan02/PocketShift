@@ -47,6 +47,7 @@ pub mod scan;
 pub mod series;
 pub mod tools;
 pub mod tracks;
+pub mod tuning;
 pub mod validate;
 
 pub use error::{Error, Result};

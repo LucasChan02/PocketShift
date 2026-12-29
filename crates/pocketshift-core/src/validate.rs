@@ -4,14 +4,16 @@ use std::path::Path;
 
 use crate::framerate::FrameRate;
 use crate::h264;
-use crate::plan::{Plan, Quality};
+use crate::plan::{MusicFormat, Plan, Quality};
 use crate::probe::{self, ProbeReport, positive_number};
-use crate::profile::{AUDIO_RATES, BFRAMES, MAX_FILE, REFS, VIDEO_LIMIT, preset};
+use crate::profile::{AUDIO_RATES, MAX_FILE, VIDEO_LIMIT};
 use crate::tools::Tools;
 use crate::{Error, Result};
 
-/// Common PSP profile checks for exports and quality-preserving remuxes.
-pub fn matches_video(report: &ProbeReport, rate: FrameRate) -> bool {
+/// Common PSP profile checks for exports and quality-preserving remuxes. The
+/// stream may declare up to `refs` reference frames, and B-frames only when
+/// `bframes` is set.
+pub fn matches_video(report: &ProbeReport, rate: FrameRate, refs: u32, bframes: bool) -> bool {
     let [video, audio] = report.streams.as_slice() else {
         return false;
     };
@@ -20,7 +22,7 @@ pub fn matches_video(report: &ProbeReport, rate: FrameRate) -> bool {
         .extradata
         .as_deref()
         .and_then(h264::sps_from_dump)
-        .is_some_and(|sps| (1..=REFS).contains(&sps.max_num_ref_frames) && sps.frame_mbs_only);
+        .is_some_and(|sps| (1..=refs).contains(&sps.max_num_ref_frames) && sps.frame_mbs_only);
     report
         .format
         .tags
@@ -33,7 +35,7 @@ pub fn matches_video(report: &ProbeReport, rate: FrameRate) -> bool {
         && video.width == Some(480)
         && video.height == Some(272)
         && is(&video.sample_aspect_ratio, "1:1")
-        && video.has_b_frames.unwrap_or(0) <= i64::from(BFRAMES != 0)
+        && video.has_b_frames.unwrap_or(0) <= i64::from(bframes)
         && is(&video.field_order, "progressive")
         && is(&video.avg_frame_rate, &rate.probe_string())
         && sps_fits
@@ -81,10 +83,12 @@ pub fn validate_report(report: &ProbeReport, plan: &Plan, size: u64) -> Result<(
         if drift.abs() > 0.25 {
             return Err(Error::TrackLengthsDiffer);
         }
+        let encoding = plan.encoding();
         valid = valid
-            && plan
-                .frame_rate
-                .is_some_and(|rate| matches_video(report, rate));
+            && plan.frame_rate.is_some_and(|rate| {
+                let (refs, bframes) = (encoding.declared_refs(), encoding.bframes > 0);
+                matches_video(report, rate, refs, bframes)
+            });
         if duration > VIDEO_LIMIT {
             return Err(Error::OutputVideoTooLong);
         }
@@ -92,8 +96,11 @@ pub fn validate_report(report: &ProbeReport, plan: &Plan, size: u64) -> Result<(
         let format_name = format.format_name.as_deref().unwrap_or_default();
         let codec = audio.codec_name.as_deref();
         valid = valid && streams.len() == 1 + art && art <= 1;
+        let aac = plan.preserve_aac
+            || (plan.settings.quality() != Quality::Pcm
+                && plan.settings.tuning().music_format == MusicFormat::Aac);
         valid = valid
-            && if plan.preserve_aac {
+            && if aac {
                 format_name.split(',').any(|name| name == "mp4")
                     && codec == Some("aac")
                     && audio.profile.as_deref() == Some("LC")
@@ -104,7 +111,7 @@ pub fn validate_report(report: &ProbeReport, plan: &Plan, size: u64) -> Result<(
                 format_name == "mp3"
                     && codec == Some("mp3")
                     && (plan.preserve_mp3
-                        || bit_rate == Some(preset(plan.settings.quality()).mp3 * 1000))
+                        || bit_rate == Some(i64::from(plan.encoding().music_kbps) * 1000))
             };
     }
     if valid {

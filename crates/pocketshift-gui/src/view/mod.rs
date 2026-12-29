@@ -1,6 +1,7 @@
 //! The window: a header for moving around, then either the queue beside its
 //! output panel, or the program settings. Dialogs sit on top.
 
+mod advanced;
 mod output;
 mod queue;
 mod settings;

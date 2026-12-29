@@ -159,6 +159,31 @@ texts! {
     video_output: "MP4, 480 × 272, AAC audio and a thumbnail, in VIDEO." | "VIDEO 資料夾：MP4、480 × 272、AAC 音訊與縮圖。" | "VIDEO 文件夹：MP4、480 × 272、AAC 音频和缩略图。" | "VIDEO フォルダー：MP4、480 × 272、AAC 音声、サムネイル。";
     audio_output: "MP3, M4A or WAV, in MUSIC." | "MUSIC 資料夾：MP3、M4A 或 WAV。" | "MUSIC 文件夹：MP3、M4A 或 WAV。" | "MUSIC フォルダー：MP3、M4A、WAV。";
 
+    // Advanced menu
+    advanced: "Advanced" | "進階" | "高级" | "詳細設定";
+    custom: "Custom" | "自訂" | "自定义" | "カスタム";
+    rate_control: "Rate control" | "位元率控制" | "码率控制" | "レート制御";
+    constant_quality: "Constant quality" | "固定品質" | "恒定质量" | "品質を固定";
+    average_bit_rate: "Average bit rate" | "平均位元率" | "平均码率" | "平均ビットレート";
+    picture_quality: "Picture quality" | "畫質" | "画质" | "画質";
+    video_bit_rate: "Video bit rate" | "影像位元率" | "视频码率" | "映像ビットレート";
+    peak_bit_rate: "Peak bit rate" | "峰值位元率" | "峰值码率" | "最大ビットレート";
+    peak_hint: "Above 4,000 kbps is more than Sony used for 480 × 272." | "超過 4,000 kbps 已高於 Sony 在 480 × 272 使用的數值。" | "超过 4,000 kbps 已高于 Sony 在 480 × 272 使用的数值。" | "4,000 kbps を超えると、Sony が 480 × 272 で使った値より高くなります。";
+    sound_bit_rate: "Sound bit rate" | "聲音位元率" | "声音码率" | "音声ビットレート";
+    bit_rate: "Bit rate" | "位元率" | "码率" | "ビットレート";
+    encoder_speed: "Encoder speed" | "編碼速度" | "编码速度" | "エンコード速度";
+    very_slow: "Very slow" | "極慢" | "极慢" | "非常に遅い";
+    slower: "Slower" | "較慢" | "较慢" | "かなり遅い";
+    slow: "Slow" | "慢" | "慢" | "遅い";
+    medium: "Medium" | "中等" | "中等" | "普通";
+    fast: "Fast" | "快" | "快" | "速い";
+    keyframe_interval: "Keyframe interval" | "關鍵影格間隔" | "关键帧间隔" | "キーフレーム間隔";
+    reference_frames: "Reference frames" | "參考影格" | "参考帧" | "参照フレーム";
+    b_frames: "B-frames" | "B 影格" | "B 帧" | "B フレーム";
+    file_type: "File type" | "檔案類型" | "文件类型" | "ファイル形式";
+    no_copy_hint: "With a chosen bit rate, every file is encoded again." | "指定位元率後，每個檔案都會重新編碼。" | "指定码率后，每个文件都会重新编码。" | "ビットレートを指定すると、すべてのファイルを再エンコードします。";
+    reset_to_preset: "Reset to preset" | "還原為預設組合" | "恢复为预设" | "プリセットに戻す";
+
     // Actions
     stop: "Stop" | "停止" | "停止" | "停止";
     reading_files: "Reading files…" | "正在讀取檔案…" | "正在读取文件…" | "ファイルを読み込み中…";
@@ -376,6 +401,15 @@ impl Lang {
             Self::ZhTw => format!("{queue}轉換中"),
             Self::ZhCn => format!("{queue}转换中"),
             Self::Ja => format!("{queue}を変換中"),
+        }
+    }
+
+    pub fn frames(self, count: u32) -> String {
+        match self {
+            Self::En => format!("{count} frames"),
+            Self::ZhTw => format!("{count} 影格"),
+            Self::ZhCn => format!("{count} 帧"),
+            Self::Ja => format!("{count} フレーム"),
         }
     }
 

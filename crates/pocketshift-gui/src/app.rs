@@ -14,6 +14,7 @@ use pocketshift_core::plan::{
     Framing, Mode, Quality, Settings, SubtitleFont, SubtitleMode, SubtitleSize,
 };
 use pocketshift_core::tracks::SubtitleChoice;
+use pocketshift_core::tuning::Tuning;
 use pocketshift_core::{Error, fonts, profile, series};
 
 use crate::i18n::{Lang, Language};
@@ -21,6 +22,7 @@ use crate::prefs::Prefs;
 use crate::queue::{Failure, FileInfo, Item, Made, Outcome, Pick, Queue, Spread, State};
 use crate::system;
 use crate::theme;
+use crate::tune::Knob;
 use crate::worker::{self, Encoder, Job, Psp};
 
 pub enum EngineState {
@@ -196,6 +198,11 @@ pub struct App {
     pub subtitle_size: SubtitleSize,
     pub subtitle_font: SubtitleFont,
     pub audio_quality: Quality,
+    /// Values that replace each queue's preset.
+    pub video_tuning: Tuning,
+    pub audio_tuning: Tuning,
+    /// The Advanced menu is open.
+    pub advanced: bool,
     pub folder: PathBuf,
     pub target: Target,
     /// The person picked the destination, so a new PSP must not replace it.
@@ -245,6 +252,9 @@ pub enum Message {
     OpenLicenses,
     SetMode(Mode),
     SetQuality(Quality),
+    ToggleAdvanced,
+    Tune(Knob),
+    ResetTuning,
     SetFraming(Framing),
     SetSubtitles(SubtitleMode),
     SetSubtitleSize(SubtitleSize),
@@ -302,6 +312,9 @@ impl App {
             subtitle_size: prefs.subtitle_size.parse().unwrap_or_default(),
             subtitle_font: prefs.subtitle_font.parse().unwrap_or_default(),
             audio_quality: quality(&prefs.audio_quality),
+            video_tuning: prefs.video_tuning.tuning(),
+            audio_tuning: prefs.audio_tuning.tuning(),
+            advanced: prefs.advanced,
             target: Target::Folder(prefs.folder.clone()),
             target_chosen: false,
             folder: prefs.folder,
@@ -431,13 +444,39 @@ impl App {
         }
     }
 
+    pub fn tuning(&self, mode: Mode) -> Tuning {
+        match mode {
+            Mode::Video => self.video_tuning,
+            Mode::Audio => self.audio_tuning,
+        }
+    }
+
+    fn set_tuning(&mut self, mode: Mode, tuning: Tuning) {
+        match mode {
+            Mode::Video => self.video_tuning = tuning,
+            Mode::Audio => self.audio_tuning = tuning,
+        }
+    }
+
+    /// Takes the queue on screen back to its preset. The music file type is
+    /// not part of a preset, so it stays.
+    fn reset_tuning(&mut self) {
+        let music_format = self.tuning(self.mode).music_format;
+        let tuning = Tuning {
+            music_format,
+            ..Tuning::default()
+        };
+        self.set_tuning(self.mode, tuning);
+    }
+
     /// The settings of one queue. Each queue keeps its own.
     fn settings(&self, mode: Mode) -> pocketshift_core::Result<Settings> {
         let (framing, subtitles) = match mode {
             Mode::Video => (self.framing, self.subtitles),
             Mode::Audio => (Framing::Fit, SubtitleMode::Off),
         };
-        let settings = Settings::new(mode, self.quality(mode), framing, subtitles)?;
+        let settings = Settings::new(mode, self.quality(mode), framing, subtitles)?
+            .with_tuning(self.tuning(mode))?;
         Ok(match mode {
             Mode::Video => {
                 settings.with_subtitle_style(self.subtitle_size, self.subtitle_font.clone())
@@ -464,7 +503,7 @@ impl App {
             .iter()
             .filter(|item| match &item.state {
                 State::Done { made, .. } => {
-                    all_done && self.made(mode, item).is_some_and(|now| now != *made)
+                    all_done && self.made(mode, item).is_some_and(|now| now != **made)
                 }
                 State::Reading => false,
                 _ => true,
@@ -505,6 +544,9 @@ impl App {
             subtitle_size: self.subtitle_size.as_str().into(),
             subtitle_font: self.subtitle_font.to_string(),
             audio_quality: self.audio_quality.as_str().into(),
+            video_tuning: self.video_tuning.into(),
+            audio_tuning: self.audio_tuning.into(),
+            advanced: self.advanced,
             folder: self.folder.clone(),
             language: self.language.code().into(),
             auto_psp: self.auto_psp,
@@ -868,6 +910,22 @@ impl App {
                     Mode::Video => self.video_quality = quality,
                     Mode::Audio => self.audio_quality = quality,
                 }
+                // Choosing a preset means its own values.
+                self.reset_tuning();
+                self.save_prefs();
+            }
+            Message::ToggleAdvanced => {
+                self.advanced = !self.advanced;
+                self.save_prefs();
+            }
+            Message::Tune(knob) => {
+                let mode = self.mode;
+                let tuning = knob.apply(self.tuning(mode), self.quality(mode));
+                self.set_tuning(mode, tuning);
+                self.save_prefs();
+            }
+            Message::ResetTuning => {
+                self.reset_tuning();
                 self.save_prefs();
             }
             Message::SetFraming(framing) => {
@@ -931,7 +989,7 @@ impl App {
             Message::Reset => {
                 match self.mode {
                     Mode::Video => self.reset_video(),
-                    Mode::Audio => self.audio_quality = Quality::Best,
+                    Mode::Audio => self.reset_audio(),
                 }
                 self.save_prefs();
             }
@@ -941,7 +999,7 @@ impl App {
                 }
                 let defaults = Prefs::default();
                 self.reset_video();
-                self.audio_quality = Quality::Best;
+                self.reset_audio();
                 self.folder = defaults.folder.clone();
                 self.target = Target::Folder(defaults.folder);
                 self.target_chosen = false;
@@ -1033,10 +1091,16 @@ impl App {
 
     fn reset_video(&mut self) {
         self.video_quality = Quality::Best;
+        self.video_tuning = Tuning::default();
         self.framing = Framing::Fit;
         self.subtitles = SubtitleMode::Default;
         self.subtitle_size = SubtitleSize::default();
         self.subtitle_font = SubtitleFont::default();
+    }
+
+    fn reset_audio(&mut self) {
+        self.audio_quality = Quality::Best;
+        self.audio_tuning = Tuning::default();
     }
 
     fn clear_notice(&mut self) {
@@ -1152,7 +1216,7 @@ impl App {
             item.state = State::Done {
                 result: path,
                 outcome,
-                made,
+                made: Box::new(made),
             };
         }
     }
@@ -1200,6 +1264,7 @@ mod tests {
     //! The workflow rules, driven by messages.
 
     use super::*;
+    use pocketshift_core::plan::MusicFormat;
     use pocketshift_core::tracks::{AudioTrack, SubtitleTrack, Tracks};
 
     fn app() -> App {
@@ -1292,6 +1357,38 @@ mod tests {
     }
 
     #[test]
+    fn sliders_replace_preset_values_until_a_preset_is_chosen() {
+        let mut app = app();
+        add(&mut app, Mode::Video, &[("a.mkv", true)]);
+        let before = app.made(Mode::Video, &app.video.items[0]);
+        let _ = app.update(Message::Tune(Knob::Peak(8000)));
+        let settings = app.settings(Mode::Video).unwrap();
+        assert_eq!(settings.tuning().peak_kbps, Some(8000));
+        assert_ne!(app.made(Mode::Video, &app.video.items[0]), before);
+        // The other queue keeps its own values.
+        assert_eq!(
+            app.settings(Mode::Audio).unwrap().tuning(),
+            Tuning::default()
+        );
+
+        let _ = app.update(Message::SetQuality(Quality::High));
+        assert_eq!(app.video_tuning, Tuning::default());
+    }
+
+    #[test]
+    fn the_music_file_type_outlasts_a_preset_but_not_a_reset() {
+        let mut app = app();
+        let _ = app.update(Message::SetMode(Mode::Audio));
+        let _ = app.update(Message::Tune(Knob::Format(MusicFormat::Aac)));
+        let _ = app.update(Message::Tune(Knob::Music(192)));
+        let _ = app.update(Message::SetQuality(Quality::Compact));
+        assert_eq!(app.audio_tuning.music_format, MusicFormat::Aac);
+        assert_eq!(app.audio_tuning.music_kbps, None);
+        let _ = app.update(Message::Reset);
+        assert_eq!(app.audio_tuning, Tuning::default());
+    }
+
+    #[test]
     fn a_subtitle_chosen_once_applies_to_the_series_until_changed_per_file() {
         let mut app = app();
         add(
@@ -1365,7 +1462,7 @@ mod tests {
                 preserved: false,
                 subtitled: false,
             },
-            made,
+            made: Box::new(made),
         };
         assert!(app.pending(Mode::Audio).is_empty());
         app.video_quality = Quality::Compact;

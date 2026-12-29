@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 
 use crate::caps::Capabilities;
 use crate::filters::{audio_filter, video_filter};
-use crate::plan::{Plan, Quality};
+use crate::plan::{MusicFormat, Plan, Quality};
 use crate::probe::FORMAT_WHITELIST;
-use crate::profile::{BFRAMES, COVER_SIZE, FAT32_BUDGET, MAX_FILE, REFS, THUMBNAIL, preset};
+use crate::profile::{COVER_SIZE, FAT32_BUDGET, MAX_FILE, THUMBNAIL};
+use crate::tuning::RateControl;
 use crate::{Error, Result};
 
 /// What commands depend on besides the plan.
@@ -65,20 +66,23 @@ pub fn rate_budget(plan: &Plan) -> Option<i64> {
     Some((total - f64::from(plan.audio_kbps()) - 24.0) as i64)
 }
 
-/// Average and maximum video rates in kbit/s, lowered to fit the budget.
+/// Average and maximum video rates in kbit/s, lowered to fit the budget. An
+/// average of zero means constant quality.
 pub fn video_rates(plan: &Plan) -> Result<(i64, i64)> {
-    let preset = preset(plan.settings.quality());
-    let (mut rate, mut ceiling) = (preset.video, preset.ceiling);
+    let encoding = plan.encoding();
+    let rate = match encoding.rate {
+        RateControl::Quality(_) => 0,
+        RateControl::Average(kbps) => i64::from(kbps),
+    };
+    let mut ceiling = i64::from(encoding.peak_kbps);
     if let Some(budget) = rate_budget(plan) {
         if budget < 150 {
             return Err(Error::VideoTooLongForFile);
         }
         ceiling = ceiling.min(budget);
-        if rate != 0 {
-            rate = rate.min(budget);
-        }
     }
-    Ok((rate, ceiling))
+    // The average can't be above the peak.
+    Ok((rate.min(ceiling), ceiling))
 }
 
 /// Makes `path` absolute, leaving a rooted path without a drive alone.
@@ -146,8 +150,17 @@ fn music_options(ctx: &BuildContext, plan: &Plan, args: &mut Args) -> Result<()>
         args.add(["-movflags", "+faststart", "-f", "ipod"]);
         return Ok(());
     }
-    let kbps = preset(quality).mp3;
-    if !plan.preserve_mp3 && plan.duration * kbps as f64 * 125.0 > MAX_FILE as f64 * FAT32_BUDGET {
+    let kbps = plan.encoding().music_kbps;
+    if plan.settings.tuning().music_format == MusicFormat::Aac {
+        aac_options(&ctx.caps, kbps, args);
+        args.add(["-ac", "2"]);
+        args.pair("-af", audio_filter(&ctx.caps, "", 44_100));
+        cover_options(plan, args);
+        args.add(["-movflags", "+faststart", "-f", "ipod"]);
+        return Ok(());
+    }
+    let size = plan.duration * f64::from(kbps) * 125.0;
+    if !plan.preserve_mp3 && size > MAX_FILE as f64 * FAT32_BUDGET {
         return Err(Error::Mp3TooLong);
     }
     args.add(["-id3v2_version", "3"]);
@@ -177,7 +190,7 @@ fn video_options(
         args.add(["-c", "copy"]);
         return Ok(());
     }
-    let best = plan.settings.quality() == Quality::Best;
+    let encoding = plan.encoding();
     let (rate, ceiling) = video_rates(plan)?;
     // A plan with video always has a frame rate.
     let graph = video_filter(plan, source, ctx.fonts.as_deref(), ctx.font.as_deref())
@@ -185,7 +198,7 @@ fn video_options(
     args.pair("-filter_complex", graph);
     args.add(["-map", "[v]", "-c:v", "libx264"]);
     args.pair("-threads:v", ctx.threads.to_string());
-    args.pair("-preset", if best { "veryslow" } else { "slower" });
+    args.pair("-preset", encoding.effort.as_str());
     args.add([
         "-profile:v",
         "main",
@@ -194,19 +207,20 @@ fn video_options(
         "-pix_fmt",
         "yuv420p",
     ]);
-    args.pair("-refs", REFS.to_string());
-    args.pair("-bf", BFRAMES.to_string());
-    args.add(["-g", "60", "-coder", "ac"]);
-    let x264: &[&str] = if BFRAMES != 0 {
+    args.pair("-refs", encoding.refs.to_string());
+    args.pair("-bf", encoding.bframes.to_string());
+    args.pair("-g", encoding.keyframe.to_string());
+    args.add(["-coder", "ac"]);
+    // The PSP rejects B-pyramids and can glitch on weighted prediction.
+    let x264: &[&str] = if encoding.bframes != 0 {
         &["aq-mode=3", "b-pyramid=none", "weightp=0"]
     } else {
-        &["aq-mode=3"]
+        &["aq-mode=3", "weightp=0"]
     };
     args.pair("-x264-params", x264.join(":"));
-    if best {
-        args.add(["-crf", "15"]);
-    } else {
-        args.pair("-b:v", format!("{rate}k"));
+    match encoding.rate {
+        RateControl::Quality(crf) => args.pair("-crf", crf.to_string()),
+        RateControl::Average(_) => args.pair("-b:v", format!("{rate}k")),
     }
     let pass = match stage {
         Stage::Single => None,

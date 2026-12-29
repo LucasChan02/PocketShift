@@ -9,10 +9,13 @@ use clap::{Args, Parser, Subcommand};
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
 use pocketshift_core::encode::{CancelToken, Engine};
-use pocketshift_core::plan::{Framing, Mode, Quality, Settings, SubtitleMode, SubtitleSize};
+use pocketshift_core::plan::{
+    Effort, Framing, Mode, MusicFormat, Quality, Settings, SubtitleMode, SubtitleSize,
+};
 use pocketshift_core::tools::{self, Tools};
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
-use pocketshift_core::{Error, device, fonts, info, scan, series};
+use pocketshift_core::tuning::{RateControl, Tuning};
+use pocketshift_core::{Error, device, fonts, info, profile, scan, series};
 use serde::Serialize;
 
 /// Convert video and audio files for the PlayStation Portable.
@@ -59,6 +62,9 @@ struct ConvertArgs {
     #[arg(short, long, default_value = "best", value_parser = names(Quality::NAMES))]
     quality: String,
 
+    #[command(flatten)]
+    advanced: AdvancedArgs,
+
     /// Preserve the full frame or crop centrally to fill the PSP screen
     #[arg(long, default_value = "fit", value_parser = names(Framing::NAMES))]
     framing: String,
@@ -93,6 +99,87 @@ struct ConvertArgs {
     psp: bool,
 }
 
+/// Values that replace the quality preset's.
+#[derive(Args)]
+#[command(next_help_heading = "Advanced")]
+struct AdvancedArgs {
+    /// Constant video quality, x264 CRF 12 to 32. Lower is better
+    #[arg(long, value_name = "CRF", conflicts_with = "video_bitrate", value_parser = within(profile::CRF))]
+    crf: Option<u32>,
+
+    /// Average video bit rate, 200 to 8000 kbit/s, encoded in two passes
+    #[arg(long, value_name = "KBPS", value_parser = within(profile::VIDEO_KBPS))]
+    video_bitrate: Option<u32>,
+
+    /// Highest video bit rate, 768 to 10000 kbit/s. Above 4000 is beyond what
+    /// Sony used for this picture size
+    #[arg(long, value_name = "KBPS", value_parser = within(profile::PEAK_KBPS))]
+    max_video_bitrate: Option<u32>,
+
+    /// Video mode: AAC sound at 64, 96, 128, 160, 192 or 256 kbit/s. Audio
+    /// mode: MP3 or AAC at 96, 128, 160, 192, 224, 256 or 320 kbit/s
+    #[arg(long, value_name = "KBPS")]
+    audio_bitrate: Option<u32>,
+
+    /// File type of encoded music
+    #[arg(long, default_value = "mp3", value_parser = names(MusicFormat::NAMES))]
+    audio_format: String,
+
+    /// x264 speed preset. Slower gives better pictures for the size
+    #[arg(long, value_parser = names(Effort::NAMES))]
+    encoder_speed: Option<String>,
+
+    /// Longest distance between keyframes, 30 to 300 frames
+    #[arg(long, value_name = "FRAMES", value_parser = within(profile::KEYFRAMES))]
+    keyframe_interval: Option<u32>,
+
+    /// Reference frames, 1 to 3
+    #[arg(long, value_name = "N", value_parser = within(profile::REF_RANGE))]
+    refs: Option<u32>,
+
+    /// Consecutive B-frames, 0 to 16
+    #[arg(long, value_name = "N", value_parser = within(profile::BFRAME_RANGE))]
+    bframes: Option<u32>,
+}
+
+impl AdvancedArgs {
+    /// The tuning the flags ask for.
+    fn tuning(&self, mode: Mode) -> Result<Tuning, Box<dyn std::error::Error>> {
+        let allowed: &[u32] = match mode {
+            Mode::Video => &profile::SOUND_KBPS,
+            Mode::Audio => &profile::MUSIC_KBPS,
+        };
+        if let Some(kbps) = self.audio_bitrate.filter(|kbps| !allowed.contains(kbps)) {
+            let list: Vec<String> = allowed.iter().map(u32::to_string).collect();
+            let list = list.join(", ");
+            return Err(format!("--audio-bitrate {kbps} is not offered. Use {list}.").into());
+        }
+        let quality = self.crf.map(RateControl::Quality);
+        let average = self.video_bitrate.map(RateControl::Average);
+        let effort = self.encoder_speed.as_deref().map(str::parse).transpose()?;
+        let (sound_kbps, music_kbps) = match mode {
+            Mode::Video => (self.audio_bitrate, None),
+            Mode::Audio => (None, self.audio_bitrate),
+        };
+        Ok(Tuning {
+            rate: quality.or(average),
+            peak_kbps: self.max_video_bitrate,
+            sound_kbps,
+            effort,
+            keyframe: self.keyframe_interval,
+            refs: self.refs,
+            bframes: self.bframes,
+            music_kbps,
+            music_format: self.audio_format.parse()?,
+        })
+    }
+}
+
+/// Accepts the whole numbers from the first of `range` to the second.
+fn within(range: (u32, u32)) -> clap::builder::RangedI64ValueParser<u32> {
+    clap::value_parser!(u32).range(i64::from(range.0)..=i64::from(range.1))
+}
+
 fn names(allowed: &'static [&'static str]) -> PossibleValuesParser {
     PossibleValuesParser::new(allowed)
 }
@@ -115,13 +202,15 @@ fn main() -> ExitCode {
 fn convert(args: &ConvertArgs) -> CliResult {
     let tools = Tools::locate()?;
     tools.check_features()?;
+    let mode: Mode = args.mode.parse()?;
     let settings = Settings::new(
-        args.mode.parse()?,
+        mode,
         args.quality.parse()?,
         args.framing.parse()?,
         args.subtitles.parse()?,
     )?
-    .with_subtitle_style(args.subtitle_size.parse()?, args.subtitle_font.parse()?);
+    .with_subtitle_style(args.subtitle_size.parse()?, args.subtitle_font.parse()?)
+    .with_tuning(args.advanced.tuning(mode)?)?;
 
     // Stop FFmpeg and remove temporary files instead of dying mid-write.
     let cancel = CancelToken::new();

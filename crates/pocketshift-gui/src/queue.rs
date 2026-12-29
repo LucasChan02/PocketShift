@@ -66,7 +66,7 @@ pub enum State {
     Done {
         result: PathBuf,
         outcome: Outcome,
-        made: Made,
+        made: Box<Made>,
     },
     Failed(Failure),
 }

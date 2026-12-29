@@ -19,6 +19,35 @@ pub const VBV_BUFFER: u32 = 2000;
 pub const REFS: u32 = 2;
 /// Consecutive B-frames written.
 pub const BFRAMES: u32 = 2;
+/// Longest distance between keyframes in frames.
+pub const KEYFRAME: u32 = 60;
+/// x264 CRF of the Best preset. Lower is better.
+pub const CRF_BEST: u32 = 15;
+/// AAC rate of a video's sound in kbit/s for Best quality.
+pub const SOUND_BEST: u32 = 192;
+/// AAC rate of a video's sound in kbit/s for the other presets.
+pub const SOUND: u32 = 128;
+
+// The ranges below are for system software 6.6x, the only one targeted.
+
+/// CRF values that can be chosen, as (lowest, highest).
+pub const CRF: (u32, u32) = (12, 32);
+/// Average video rates that can be chosen, in kbit/s.
+pub const VIDEO_KBPS: (u32, u32) = (200, 8000);
+/// Video peak rates that can be chosen, in kbit/s. Sony lists 10,000 as the
+/// most at level 3.0, and used at most 4,000 for 480x272 itself.
+pub const PEAK_KBPS: (u32, u32) = (768, 10_000);
+/// Keyframe distances that can be chosen, in frames.
+pub const KEYFRAMES: (u32, u32) = (30, 300);
+/// Reference frames that can be chosen. The PSP rejects more than three.
+pub const REF_RANGE: (u32, u32) = (1, 3);
+/// Consecutive B-frames that can be chosen.
+pub const BFRAME_RANGE: (u32, u32) = (0, 16);
+/// Sound rates that can be chosen for video.
+pub const SOUND_KBPS: [u32; 6] = [64, 96, 128, 160, 192, 256];
+/// Rates that can be chosen for MP3 and AAC music.
+pub const MUSIC_KBPS: [u32; 7] = [96, 128, 160, 192, 224, 256, 320];
+
 /// Audio sample rates the PSP accepts beside video.
 pub const AUDIO_RATES: [&str; 2] = ["44100", "48000"];
 /// Size of the `.THM` thumbnail.

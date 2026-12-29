@@ -43,6 +43,8 @@ icons!(
     Sliders = "sliders",
     Settings = "settings",
     Back = "back",
+    ChevronDown = "chevron-down",
+    ChevronUp = "chevron-up",
 );
 
 /// An icon of `size` pixels in `color`.

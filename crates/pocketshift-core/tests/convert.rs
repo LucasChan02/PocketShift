@@ -10,10 +10,12 @@ use pocketshift_core::convert::{Converted, Destination};
 use pocketshift_core::encode::{CancelToken, Engine, thumbnail_path};
 use pocketshift_core::info::inspect;
 use pocketshift_core::plan::{
-    Framing, Mode, Quality, Settings, Subtitle, SubtitleFont, SubtitleMode, SubtitleSize,
+    Effort, Framing, Mode, MusicFormat, Quality, Settings, Subtitle, SubtitleFont, SubtitleMode,
+    SubtitleSize,
 };
 use pocketshift_core::tools::Tools;
 use pocketshift_core::tracks::{Choices, SubtitleChoice};
+use pocketshift_core::tuning::{RateControl, Tuning};
 use pocketshift_core::{Error, fonts};
 
 fn engine() -> Option<Engine> {
@@ -662,4 +664,156 @@ fn the_size_setting_changes_plain_and_styled_subtitles() {
         assert!(lit[0] > 100, "{}: {lit:?}", source.display());
         assert!(lit[1] > lit[0] * 13 / 10, "{}: {lit:?}", source.display());
     }
+}
+
+#[test]
+fn the_ends_of_every_tuning_range_give_files_that_pass_the_checks() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("clip.mp4");
+    clip(&engine, &source, "640x360", &[]);
+    let least = Tuning {
+        rate: Some(RateControl::Quality(32)),
+        peak_kbps: Some(768),
+        sound_kbps: Some(64),
+        effort: Some(Effort::Fast),
+        keyframe: Some(30),
+        refs: Some(1),
+        bframes: Some(0),
+        ..Tuning::default()
+    };
+    let most = Tuning {
+        rate: Some(RateControl::Quality(12)),
+        peak_kbps: Some(10_000),
+        sound_kbps: Some(256),
+        effort: Some(Effort::VerySlow),
+        keyframe: Some(300),
+        refs: Some(3),
+        bframes: Some(16),
+        ..Tuning::default()
+    };
+    // B-frames make x264 declare two reference frames even when asked for one.
+    let average = Tuning {
+        rate: Some(RateControl::Average(8000)),
+        refs: Some(1),
+        bframes: Some(3),
+        ..Tuning::default()
+    };
+    for (name, tuning) in [("least", least), ("most", most), ("average", average)] {
+        let settings = settings(Mode::Video, Quality::Best)
+            .with_tuning(tuning)
+            .unwrap();
+        let output = convert(&engine, &source, settings, &dir.path().join(name));
+        let two_pass = matches!(tuning.rate, Some(RateControl::Average(_)));
+        assert_eq!(output.done.plan.two_pass(), two_pass, "{name}");
+        assert!(!output.done.plan.preserved(), "{name}");
+    }
+}
+
+#[test]
+fn a_tuned_video_is_encoded_again_instead_of_copied() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("clip.mp4");
+    clip(&engine, &source, "480x272", &[]);
+    let best = settings(Mode::Video, Quality::Best);
+    let first = convert(&engine, &source, best.clone(), &dir.path().join("first"));
+    let second = convert(
+        &engine,
+        &first.done.path,
+        best.clone(),
+        &dir.path().join("second"),
+    );
+    assert!(second.done.plan.preserve_video);
+    let tuned = best
+        .with_tuning(Tuning {
+            keyframe: Some(90),
+            ..Tuning::default()
+        })
+        .unwrap();
+    let third = convert(&engine, &first.done.path, tuned, &dir.path().join("third"));
+    assert!(!third.done.plan.preserved());
+}
+
+#[test]
+fn music_as_aac_and_at_a_chosen_bit_rate() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let cover = dir.path().join("cover.png");
+    ffmpeg(
+        &engine,
+        &cover,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=500x400",
+            "-frames:v",
+            "1",
+        ],
+    );
+    let source = dir.path().join("Song.flac");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=sample_rate=48000:duration=2",
+            "-i",
+            cover.to_str().unwrap(),
+            "-map",
+            "0:a",
+            "-map",
+            "1:v",
+            "-c:v",
+            "copy",
+            "-disposition:v",
+            "attached_pic",
+        ],
+    );
+    let tuned = |quality, music_kbps, music_format| {
+        settings(Mode::Audio, quality)
+            .with_tuning(Tuning {
+                music_kbps,
+                music_format,
+                ..Tuning::default()
+            })
+            .unwrap()
+    };
+
+    let aac = convert(
+        &engine,
+        &source,
+        tuned(Quality::Best, Some(320), MusicFormat::Aac),
+        &out,
+    );
+    assert_eq!(aac.done.path, out.join("MUSIC").join("Song.M4A"));
+    assert!(
+        inspect(&engine.tools, &aac.done.path)
+            .unwrap()
+            .video
+            .iter()
+            .any(|v| v.artwork)
+    );
+
+    // Best copies a compatible file of the chosen type, and no other.
+    let best_aac = tuned(Quality::Best, None, MusicFormat::Aac);
+    let copy = convert(&engine, &aac.done.path, best_aac.clone(), &out);
+    assert!(copy.done.plan.preserve_aac);
+    let mp3 = convert(&engine, &source, settings(Mode::Audio, Quality::Best), &out);
+    let converted = convert(&engine, &mp3.done.path, best_aac, &out);
+    assert!(!converted.done.plan.preserved());
+    assert_eq!(converted.done.path.extension().unwrap(), "M4A");
+
+    // A chosen bit rate is always encoded, and is checked exactly for MP3.
+    let smaller = convert(
+        &engine,
+        &mp3.done.path,
+        tuned(Quality::Best, Some(96), MusicFormat::Mp3),
+        &out,
+    );
+    assert!(!smaller.done.plan.preserved());
 }

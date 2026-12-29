@@ -12,6 +12,7 @@ use crate::framerate::FrameRate;
 use crate::probe::{ProbeReport, Stream, positive_number};
 use crate::profile::{self, VIDEO_LIMIT};
 use crate::tracks::{Choices, SubtitleChoice, default_subtitle, subtitle_tracks};
+use crate::tuning::{Encoding, RateControl, Tuning};
 use crate::{Error, Result, naming, series, validate};
 
 macro_rules! choices {
@@ -66,6 +67,17 @@ choices!(
 choices!(
     /// Size of subtitle dialogue on the screen.
     SubtitleSize { Normal = "normal", Small = "small", Large = "large" }
+);
+choices!(
+    /// x264 speed preset, slowest and smallest first.
+    Effort {
+        VerySlow = "veryslow", Slower = "slower", Slow = "slow", Medium = "medium",
+        Fast = "fast"
+    }
+);
+choices!(
+    /// File type of encoded music.
+    MusicFormat { Mp3 = "mp3", Aac = "aac" }
 );
 /// The font of plain subtitles, and of styled ones whose own font can't be
 /// used.
@@ -166,6 +178,7 @@ pub struct Settings {
     subtitles: SubtitleMode,
     subtitle_size: SubtitleSize,
     subtitle_font: SubtitleFont,
+    tuning: Tuning,
 }
 
 impl Settings {
@@ -186,6 +199,7 @@ impl Settings {
             subtitles,
             subtitle_size: SubtitleSize::default(),
             subtitle_font: SubtitleFont::default(),
+            tuning: Tuning::default(),
         })
     }
 
@@ -212,6 +226,19 @@ impl Settings {
     /// Requested subtitle font.
     pub fn subtitle_font(&self) -> &SubtitleFont {
         &self.subtitle_font
+    }
+    /// Values that replace the preset's.
+    pub fn tuning(&self) -> Tuning {
+        self.tuning
+    }
+    /// The same settings with values in place of the preset's. Fails when one
+    /// is out of range.
+    pub fn with_tuning(mut self, tuning: Tuning) -> Result<Self> {
+        if tuning.sanitized() != tuning {
+            return Err(Error::UnknownSetting);
+        }
+        self.tuning = tuning;
+        Ok(self)
     }
     /// The same settings with another subtitle size and font.
     pub fn with_subtitle_style(mut self, size: SubtitleSize, font: SubtitleFont) -> Self {
@@ -313,6 +340,8 @@ impl Plan {
             ".WAV"
         } else if self.video.is_some() {
             ".MP4"
+        } else if self.settings.tuning.music_format == MusicFormat::Aac {
+            ".M4A"
         } else {
             ".MP3"
         }
@@ -323,9 +352,16 @@ impl Plan {
         self.subtitle.is_some()
     }
 
+    /// The encoder values of this conversion.
+    pub fn encoding(&self) -> Encoding {
+        self.settings.tuning.encoding(self.settings.quality)
+    }
+
     /// Whether the encode runs an analysis pass first.
     pub fn two_pass(&self) -> bool {
-        self.video.is_some() && !self.preserve_video && self.settings.quality != Quality::Best
+        self.video.is_some()
+            && !self.preserve_video
+            && matches!(self.encoding().rate, RateControl::Average(_))
     }
 
     /// x264 VBV buffer in kbit.
@@ -339,11 +375,7 @@ impl Plan {
 
     /// AAC rate of a video's sound, in kbit/s.
     pub fn audio_kbps(&self) -> u32 {
-        if self.settings.quality == Quality::Best {
-            192
-        } else {
-            128
-        }
+        self.encoding().sound_kbps
     }
 }
 
@@ -447,9 +479,10 @@ pub fn plan_for(
             let audio_rate = positive_number(audio.bit_rate.as_deref());
             let ceiling = profile::preset(Quality::Best).ceiling * 1000;
             settings.quality == Quality::Best
+                && !settings.tuning.replaces_preset()
                 && settings.framing == Framing::Fit
                 && subtitle.is_none()
-                && validate::matches_video(report, rate)
+                && validate::matches_video(report, rate, profile::REFS, profile::BFRAMES != 0)
                 && !hdr
                 && video.rotation().is_none()
                 && video_rate > 0.0
@@ -467,6 +500,7 @@ pub fn plan_for(
     let copy_music = music.filter(|audio| {
         let rate = positive_number(audio.bit_rate.as_deref());
         settings.quality == Quality::Best
+            && settings.tuning.music_kbps.is_none()
             && audio.sample_rate.as_deref() == Some("44100")
             && audio.channels == Some(2)
             && (32000.0..=320_000.0).contains(&rate)
@@ -484,7 +518,8 @@ pub fn plan_for(
 
     let untagged =
         |value: &Option<String>| matches!(value.as_deref(), None | Some("unknown" | "unspecified"));
-    let preserve_mp3 = copy_music.is_some_and(|a| a.codec_name.as_deref() == Some("mp3"));
+    let preserve_mp3 = settings.tuning.music_format == MusicFormat::Mp3
+        && copy_music.is_some_and(|a| a.codec_name.as_deref() == Some("mp3"));
     let preserve_aac = copy_music.is_some_and(|a| {
         a.codec_name.as_deref() == Some("aac")
             && a.profile.as_deref() == Some("LC")

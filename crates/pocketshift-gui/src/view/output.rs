@@ -3,7 +3,9 @@
 
 use iced::widget::{Space, button, column, container, progress_bar, row, scrollable};
 use iced::{Alignment, Element, Fill, Padding};
-use pocketshift_core::plan::{Framing, Mode, Quality, SubtitleFont, SubtitleMode, SubtitleSize};
+use pocketshift_core::plan::{
+    Framing, Mode, MusicFormat, Quality, SubtitleFont, SubtitleMode, SubtitleSize,
+};
 
 use super::{ButtonStyle, Entry, bytes, rule, shorten};
 use crate::app::{App, EngineState, Message, Target};
@@ -12,7 +14,7 @@ use crate::icons::{Icon, icon};
 use crate::queue::{Item, State};
 use crate::theme::{self, token};
 
-fn quality_label(lang: Lang, mode: Mode, quality: Quality) -> String {
+fn quality_label(lang: Lang, mode: Mode, quality: Quality, format: MusicFormat) -> String {
     let (best, high, balanced, compact) = match lang {
         Lang::En => ("Best (up to 4 Mbps)", "High", "Balanced", "Compact"),
         Lang::ZhTw => ("最佳（最高 4 Mbps）", "高", "均衡", "精簡"),
@@ -25,6 +27,10 @@ fn quality_label(lang: Lang, mode: Mode, quality: Quality) -> String {
         Lang::ZhCn => "最佳（直接复制或 MP3 320 kbps）",
         Lang::Ja => "最高（コピーまたは MP3 320 kbps）",
     };
+    let music = match format {
+        MusicFormat::Mp3 => "MP3",
+        MusicFormat::Aac => "AAC",
+    };
     let wav = match lang {
         Lang::En => "WAV 16-bit (not compressed)",
         Lang::ZhTw => "WAV 16-bit（未壓縮）",
@@ -36,10 +42,10 @@ fn quality_label(lang: Lang, mode: Mode, quality: Quality) -> String {
         (Mode::Video, Quality::High) => format!("{high} (1,400 kbps)"),
         (Mode::Video, Quality::Balanced) => format!("{balanced} (768 kbps)"),
         (Mode::Video, _) => format!("{compact} (384 kbps)"),
-        (Mode::Audio, Quality::Best) => copy.into(),
-        (Mode::Audio, Quality::High) => "MP3 256 kbps".into(),
-        (Mode::Audio, Quality::Balanced) => "MP3 192 kbps".into(),
-        (Mode::Audio, Quality::Compact) => "MP3 128 kbps".into(),
+        (Mode::Audio, Quality::Best) => copy.replace("MP3", music),
+        (Mode::Audio, Quality::High) => format!("{music} 256 kbps"),
+        (Mode::Audio, Quality::Balanced) => format!("{music} 192 kbps"),
+        (Mode::Audio, Quality::Compact) => format!("{music} 128 kbps"),
         (Mode::Audio, Quality::Pcm) => wav.into(),
     }
 }
@@ -113,8 +119,23 @@ impl App {
         title: &'a str,
         content: iced::widget::Column<'a, Message>,
     ) -> Element<'a, Message> {
+        self.section_with(title, None, content)
+    }
+
+    /// A section with a control at the end of its title row.
+    fn section_with<'a>(
+        &self,
+        title: &'a str,
+        action: Option<Element<'a, Message>>,
+        content: iced::widget::Column<'a, Message>,
+    ) -> Element<'a, Message> {
+        let mut heading =
+            row![self.strong(title).size(14), Space::new().width(Fill)].align_y(Alignment::Center);
+        if let Some(action) = action {
+            heading = heading.push(action);
+        }
         column![
-            column![self.strong(title).size(14), content.spacing(12)]
+            column![heading, content.spacing(12)]
                 .spacing(12)
                 .padding(16),
             rule(),
@@ -147,10 +168,23 @@ impl App {
         if mode == Mode::Audio {
             qualities.push(Quality::Pcm);
         }
-        let entry = |quality| Entry::new(quality, quality_label(lang, mode, quality));
+        let tuning = self.tuning(mode);
+        let entry = |quality| {
+            Entry::new(
+                quality,
+                quality_label(lang, mode, quality, tuning.music_format),
+            )
+        };
+        let chosen = self.quality(mode);
+        // A preset with changed values is no longer the preset.
+        let selected = if tuning.replaces_preset() && chosen != Quality::Pcm {
+            Entry::new(chosen, lang.custom())
+        } else {
+            entry(chosen)
+        };
         let quality = self.select(
             qualities.into_iter().map(entry).collect(),
-            entry(self.quality(mode)),
+            selected,
             Message::SetQuality,
             idle,
             14.0,
@@ -169,20 +203,28 @@ impl App {
                     Message::SetFraming,
                     idle,
                 );
-                sections = sections.push(self.section(
+                let mut video = column![
+                    self.field(lang.video_quality(), quality),
+                    self.field(lang.picture(), picture),
+                ];
+                if let Some(controls) = self.advanced_controls(idle) {
+                    video = video.push(controls);
+                }
+                sections = sections.push(self.section_with(
                     lang.video(),
-                    column![
-                        self.field(lang.video_quality(), quality),
-                        self.field(lang.picture(), picture),
-                    ],
+                    Some(self.advanced_toggle()),
+                    video,
                 ));
                 sections = sections.push(self.subtitle_section(idle));
             }
             Mode::Audio => {
-                sections = sections.push(self.section(
-                    lang.audio(),
-                    column![self.field(lang.audio_format(), quality)],
-                ));
+                let mut audio = column![self.field(lang.audio_format(), quality)];
+                // WAV has nothing to tune.
+                let toggle = (chosen != Quality::Pcm).then(|| self.advanced_toggle());
+                if let Some(controls) = toggle.as_ref().and(self.advanced_controls(idle)) {
+                    audio = audio.push(controls);
+                }
+                sections = sections.push(self.section_with(lang.audio(), toggle, audio));
             }
         }
         sections = sections.push(self.destination_section(idle));
