@@ -22,6 +22,8 @@ ffmpeg="$(sed -n 's/^ok  *ffmpeg: //p' <<< "$report")"
 if grep -qE '^(absent|MISSING)' <<< "$report"; then
     fail "the bundled FFmpeg lacks a feature"
 fi
+# A sandboxed program reports a path that only it can see.
+[[ -x "$ffmpeg" ]] || ffmpeg="${SMOKE_FFMPEG:?set it to an ffmpeg that makes the samples}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

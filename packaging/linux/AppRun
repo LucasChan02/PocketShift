@@ -1,0 +1,8 @@
+#!/bin/sh
+# Starts the app, or with --cli the command-line program.
+here="$(dirname "$(readlink -f "$0")")/usr/lib/pocketshift"
+if [ "${1:-}" = "--cli" ]; then
+    shift
+    exec "$here/pocketshift-cli" "$@"
+fi
+exec "$here/PocketShift" "$@"

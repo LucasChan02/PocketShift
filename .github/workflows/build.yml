@@ -106,6 +106,76 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  linux-formats:
+    name: Linux deb, rpm, AppImage, Flatpak
+    needs: package-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      FLATPAK_ID: io.github.lucaschan02.PocketShift
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: PocketShift-linux-x64.tar.gz
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm flatpak xvfb xauth
+          # Flatpak's sandbox needs unprivileged user namespaces.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Unpack
+        run: tar -xzf PocketShift-linux-x64.tar.gz
+      - run: bash packaging/linux/formats.sh PocketShift dist
+      - run: bash packaging/linux/flatpak.sh PocketShift dist
+      - name: Test the deb on Ubuntu 22.04
+        run: docker run --rm -v "$PWD:/src:ro" ubuntu:22.04 bash /src/packaging/linux/test-install.sh /src/dist/PocketShift-linux-x64.deb
+      - name: Test the rpm on Fedora
+        run: docker run --rm -v "$PWD:/src:ro" fedora:latest bash /src/packaging/linux/test-install.sh /src/dist/PocketShift-linux-x64.rpm
+      - name: Test the AppImage
+        run: |
+          # Like the tarball, the AppImage uses the desktop's libraries; a runner
+          # has no desktop.
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0
+          image=dist/PocketShift-linux-x64.AppImage
+          "$image" --appimage-extract > /dev/null
+          bash packaging/smoke-test.sh squashfs-root/usr/lib/pocketshift/pocketshift-cli usr/lib/pocketshift/bin/ffmpeg
+          APPIMAGE_EXTRACT_AND_RUN=1 "$image" --cli doctor
+          code=0
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 20 "$image" || code=$?
+          test "$code" = 124
+      - name: Test the Flatpak
+        run: |
+          flatpak install --user --noninteractive dist/PocketShift-linux-x64.flatpak
+          mkdir -p "$HOME/smoke"
+          printf '#!/bin/sh\nexec flatpak run --command=pocketshift-cli %s "$@"\n' "$FLATPAK_ID" > "$HOME/smoke/cli"
+          chmod +x "$HOME/smoke/cli"
+          TMPDIR="$HOME/smoke" SMOKE_FFMPEG="$PWD/PocketShift/bin/ffmpeg" \
+            bash packaging/smoke-test.sh "$HOME/smoke/cli" /app/lib/pocketshift/bin/ffmpeg
+          code=0
+          xvfb-run -a timeout 20 flatpak run "$FLATPAK_ID" || code=$?
+          test "$code" = 124
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/PocketShift-linux-x64.deb
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/PocketShift-linux-x64.rpm
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/PocketShift-linux-x64.AppImage
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/PocketShift-linux-x64.flatpak
+          archive: false
+          if-no-files-found: error
+
   package-windows:
     name: Package Windows x64
     needs: ffmpeg-windows
