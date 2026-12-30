@@ -268,7 +268,7 @@ fn plans_and_argument_lists_match_fixtures() {
         if plan.video.is_some() {
             let target = PathBuf::from(format!("/out/pending{}", plan.extension()));
             let thumbnail = target.with_extension("THM");
-            let args = thumbnail_command(&target, &thumbnail, plan.duration).unwrap();
+            let args = thumbnail_command(&target, &thumbnail, plan.duration, (0, 0)).unwrap();
             assert_eq!(json!(strings(args)), expected["thumbnail"], "{name}");
         }
     }

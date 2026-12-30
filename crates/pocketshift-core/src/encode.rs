@@ -14,7 +14,7 @@ use crate::ass::restyle;
 use crate::caps::Capabilities;
 use crate::charset::utf8_subtitle;
 use crate::command::{
-    BuildContext, Stage, command, default_threads, extract_command, thumbnail_command,
+    BuildContext, Stage, bars_command, command, default_threads, extract_command, thumbnail_command,
 };
 use crate::fonts::{FontSet, bundled_dir, resolve};
 use crate::plan::{Plan, Subtitle, SubtitleFont};
@@ -116,7 +116,7 @@ impl Engine {
         }
         validate(&self.tools, target, plan)?;
         if plan.video.is_some() {
-            self.make_thumbnail(target, plan.duration);
+            self.make_thumbnail(target, plan.duration, plan.output_size());
         }
         progress(1.0);
         Ok(())
@@ -191,13 +191,22 @@ impl Engine {
     }
 
     /// A missing thumbnail never blocks playback, so failures only remove it.
-    fn make_thumbnail(&self, video: &Path, duration: f64) {
+    fn make_thumbnail(&self, video: &Path, duration: f64, size: (u32, u32)) {
         let thumbnail = thumbnail_path(video);
-        let made = thumbnail_command(video, &thumbnail, duration).and_then(|args| {
+        let run = |args: Vec<OsString>| {
             let mut ffmpeg = process::command(&self.tools.ffmpeg);
             ffmpeg.args(args);
             process::run("ffmpeg", ffmpeg, THUMBNAIL_TIMEOUT)
-        });
+        };
+        // Without an answer about black bars, the whole picture is used.
+        let bars = bars_command(video, duration)
+            .and_then(run)
+            .ok()
+            .filter(|output| output.status.success())
+            .map_or((0, 0), |output| {
+                black_bars(&String::from_utf8_lossy(&output.stdout), size)
+            });
+        let made = thumbnail_command(video, &thumbnail, duration, bars).and_then(run);
         if !made.is_ok_and(|output| output.status.success()) {
             // It may not exist at all.
             let _ = std::fs::remove_file(thumbnail);
@@ -317,6 +326,40 @@ fn failure(log: &[u8], hdr: bool) -> Error {
     Error::EncodeFailed(detail.chars().take(250).collect())
 }
 
+/// The black bars built into a picture of `size`, from what [`bars_command`]
+/// printed: the width to cut from each side, and from the top and bottom. Only
+/// what is black on both sides counts, so that a dark scene isn't cut into.
+fn black_bars(report: &str, size: (u32, u32)) -> (u32, u32) {
+    // The detected edges only widen, so the last ones cover every frame.
+    let edge = |name: &str| {
+        report
+            .lines()
+            .rev()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("lavfi.cropdetect.")?
+                    .strip_prefix(name)
+            })
+            .and_then(|value| value.strip_prefix('=')?.parse::<i64>().ok())
+    };
+    let bar = |first: &str, last: &str, length: u32| {
+        let (Some(first), Some(last)) = (edge(first), edge(last)) else {
+            return 0;
+        };
+        let both = first.min(i64::from(length) - 1 - last);
+        // Rounded up to even, as 4:2:0 cropping needs, and two more for the
+        // bar's blurred edge. A "bar" that leaves less than half is a black
+        // picture, not a border.
+        u32::try_from(both)
+            .ok()
+            .filter(|bar| *bar > 0)
+            .map(|bar| bar.next_multiple_of(2).saturating_add(2))
+            .filter(|bar| bar.saturating_mul(4) <= length)
+            .unwrap_or(0)
+    };
+    (bar("x1", "x2", size.0), bar("y1", "y2", size.1))
+}
+
 /// The PSP pairs a video with a same-named JPEG thumbnail ending in `.THM`.
 pub fn thumbnail_path(path: &Path) -> PathBuf {
     path.with_extension("THM")
@@ -361,6 +404,25 @@ mod tests {
         );
         assert!(message(b"No such filter: 'zscale'", true).contains("HDR"));
         assert!(message(b"No such filter: 'x'", false).starts_with("FFmpeg failed."));
+    }
+
+    #[test]
+    fn only_bars_on_both_sides_are_cut_from_a_thumbnail() {
+        let report = |x1, x2, y1, y2| {
+            format!(
+                "lavfi.cropdetect.x1={x1}\nlavfi.cropdetect.x2={x2}\n\
+                 lavfi.cropdetect.y1={y1}\nlavfi.cropdetect.y2={y2}\n"
+            )
+        };
+        let size = (480, 270);
+        assert_eq!(black_bars(&report(0, 479, 0, 269), size), (0, 0));
+        assert_eq!(black_bars(&report(0, 479, 35, 234), size), (0, 38));
+        assert_eq!(black_bars(&report(60, 419, 0, 269), size), (62, 0));
+        // Dark on one side only: that's the scene.
+        assert_eq!(black_bars(&report(0, 479, 100, 269), size), (0, 0));
+        // An all-black picture, and no report at all.
+        assert_eq!(black_bars(&report(479, 0, 269, 0), size), (0, 0));
+        assert_eq!(black_bars("", size), (0, 0));
     }
 
     #[test]

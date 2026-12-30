@@ -29,7 +29,7 @@ require() { # <ffmpeg listing option> <name>...
 require -encoders libx264 aac libfdk_aac libmp3lame mjpeg pcm_s16le
 require -decoders libdav1d
 require -muxers psp mp3 ipod wav image2 null
-require -filters subtitles overlay zscale tonemap thumbnail bwdif scale pad crop fps \
+require -filters subtitles overlay zscale tonemap thumbnail bwdif scale pad crop fps cropdetect metadata \
     aresample apad atrim anullsrc
 
 buildconf="$("$ffmpeg" -hide_banner -buildconf)"

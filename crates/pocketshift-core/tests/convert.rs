@@ -1046,3 +1046,41 @@ fn sdr_bt2020_video_is_converted_to_bt709() {
     assert_eq!(video.color_transfer.as_deref(), Some("bt709"));
     assert_eq!(video.color_space.as_deref(), Some("smpte170m"));
 }
+
+#[test]
+fn thumbnails_show_picture_to_every_edge() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    // Grey pictures, so that anything dark in a thumbnail is a bar.
+    for (name, size, pad) in [
+        ("wide", "640x360", None),
+        ("narrow", "640x480", None),
+        ("letterboxed", "640x270", Some("pad=640:360:0:45:black")),
+        ("pillarboxed", "480x360", Some("pad=640:360:80:0:black")),
+    ] {
+        let source = dir.path().join(format!("{name}.mkv"));
+        let picture = format!("color=c=0x808080:s={size}:r=30:d=1");
+        let mut args = vec!["-f", "lavfi", "-i", &picture];
+        if let Some(pad) = pad {
+            args.extend(["-vf", pad]);
+        }
+        args.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        ffmpeg(&engine, &source, &args);
+        let output = convert(
+            &engine,
+            &source,
+            settings(Mode::Video, Quality::Compact),
+            &dir.path().join(format!("out-{name}")),
+        );
+        let pixels = Command::new(&engine.tools.ffmpeg)
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(thumbnail_path(&output.done.path))
+            .args(["-pix_fmt", "gray", "-f", "rawvideo", "-"])
+            .output()
+            .expect("ffmpeg starts")
+            .stdout;
+        assert_eq!(pixels.len(), 160 * 120, "{name}");
+        let darkest = pixels.iter().min().unwrap();
+        assert!(*darkest > 60, "{name}: {darkest}");
+    }
+}

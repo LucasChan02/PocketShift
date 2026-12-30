@@ -370,25 +370,56 @@ pub fn extract_command(
     Ok(args.0)
 }
 
-/// A baseline JPEG from a representative frame near the start of `video`,
-/// fitted inside the frame with black bars.
-pub fn thumbnail_command(video: &Path, target: &Path, duration: f64) -> Result<Vec<OsString>> {
-    let (width, height) = THUMBNAIL;
-    let start = if duration != 0.0 {
-        (duration * 0.1).min(60.0)
-    } else {
-        0.0
-    };
+/// Frames the thumbnail is picked from.
+const THUMBNAIL_FRAMES: u32 = 48;
+
+/// Opens `video` where the thumbnail is taken from, near its start.
+fn thumbnail_input(video: &Path, duration: f64) -> Result<Args> {
+    let start = (duration * 0.1).min(60.0);
     let mut args = Args::default();
     args.add(["-nostdin", "-hide_banner", "-v", "error", "-y"]);
     args.pair("-ss", format!("{start:.3}"));
     args.pair("-i", absolute(video)?);
-    args.add(["-an", "-frames:v", "1"]);
+    args.add(["-an"]);
+    Ok(args)
+}
+
+/// Prints, for the frames the thumbnail is picked from, where the picture that
+/// isn't black begins and ends.
+pub fn bars_command(video: &Path, duration: f64) -> Result<Vec<OsString>> {
+    let mut args = thumbnail_input(video, duration)?;
+    args.pair("-frames:v", THUMBNAIL_FRAMES.to_string());
+    args.add([
+        "-vf",
+        "cropdetect=round=2:skip=0,metadata=mode=print:file=-",
+    ]);
+    args.add(["-f", "null", "-"]);
+    Ok(args.0)
+}
+
+/// A baseline JPEG from a representative frame near the start of `video`. The
+/// picture fills the whole thumbnail, so what doesn't fit its shape is cut off
+/// equally from both sides. `bars` is the width of black to cut from each side
+/// and from the top and bottom first.
+pub fn thumbnail_command(
+    video: &Path,
+    target: &Path,
+    duration: f64,
+    bars: (u32, u32),
+) -> Result<Vec<OsString>> {
+    let (width, height) = THUMBNAIL;
+    let mut args = thumbnail_input(video, duration)?;
+    args.add(["-frames:v", "1"]);
+    let trim = match bars {
+        (0, 0) => String::new(),
+        (x, y) => format!("crop=iw-{}:ih-{},", 2 * x, 2 * y),
+    };
     args.pair(
         "-vf",
         format!(
-            "thumbnail=48,scale={width}:{height}:force_original_aspect_ratio=decrease:\
-             flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,format=yuvj420p"
+            "{trim}thumbnail={THUMBNAIL_FRAMES},scale={width}:{height}:\
+             force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,\
+             crop={width}:{height},setsar=1,format=yuvj420p"
         ),
     );
     args.add(["-c:v", "mjpeg", "-q:v", "2", "-f", "image2"]);
