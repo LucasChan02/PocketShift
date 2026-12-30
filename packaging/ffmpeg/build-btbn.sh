@@ -45,7 +45,7 @@ git -C "$src" remote add origin https://github.com/BtbN/FFmpeg-Builds.git
 git -C "$src" fetch --quiet --depth 1 origin "$BTBN_SHA"
 git -C "$src" checkout --quiet FETCH_HEAD
 
-# Trim BtbN's ~100 libraries down to what PocketShift uses. FFmpeg's own codecs,
+# Trim BtbN's ~100 libraries down to what PortableShift uses. FFmpeg's own codecs,
 # demuxers and filters are all still built. To add a library, list its
 # scripts.d entry here and its name in `libs` below.
 keep=(
@@ -74,7 +74,7 @@ done
     printf '}\n'
 } >> "$src/scripts.d/zz-final.sh"
 
-cp "$here/btbn-addin.sh" "$src/addins/pocketshift.sh"
+cp "$here/btbn-addin.sh" "$src/addins/portableshift.sh"
 
 # BtbN derives its image names from GITHUB_REPOSITORY. Point them at BtbN so
 # that QUICKBUILD can start from their published toolchain images; nothing is
@@ -92,9 +92,9 @@ addin="$(cut -d. -f1,2 <<< "$branch")"
     cd "$src"
     # Some library sources come from slow or flaky hosts. A second attempt
     # keeps what was already downloaded and built.
-    ./makeimage.sh "$target" nonfree "$addin" pocketshift ||
-        ./makeimage.sh "$target" nonfree "$addin" pocketshift
-    ./build.sh "$target" nonfree "$addin" pocketshift
+    ./makeimage.sh "$target" nonfree "$addin" portableshift ||
+        ./makeimage.sh "$target" nonfree "$addin" portableshift
+    ./build.sh "$target" nonfree "$addin" portableshift
 )
 
 # BtbN ships no licence file with non-free builds.

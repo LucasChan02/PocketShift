@@ -143,7 +143,7 @@ step ffmpeg
 ./configure \
     --prefix="$prefix" \
     --pkg-config-flags=--static \
-    --extra-version=PocketShift \
+    --extra-version=PortableShift \
     --extra-cflags="-I$prefix/include" \
     --extra-ldflags="-L$prefix/lib" \
     --extra-libs="-lc++" \

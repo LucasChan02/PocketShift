@@ -1,8 +1,8 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Builds dist/PocketShift-windows-x64.zip and, from the same files, the single
-program dist/PocketShift-windows-x64-portable.exe.
+Builds dist/PortableShift-windows-x64.zip and, from the same files, the single
+program dist/PortableShift-windows-x64-portable.exe.
 .EXAMPLE
 ./packaging/windows/package.ps1 -FFmpegDir ffmpeg-dist
 #>
@@ -26,18 +26,18 @@ $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-sta
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $built = Join-Path $targetRoot "$target/release"
 if (-not $BinDir) {
-    cargo build --release --target $target -p pocketshift-gui -p pocketshift-cli
+    cargo build --release --target $target -p portableshift-gui -p portableshift-cli
     $BinDir = $built
 }
 
 $out = (New-Item -ItemType Directory -Force $OutDir).FullName
 $stage = Join-Path $out 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-$app = (New-Item -ItemType Directory -Force (Join-Path $stage 'PocketShift')).FullName
+$app = (New-Item -ItemType Directory -Force (Join-Path $stage 'PortableShift')).FullName
 $bin = (New-Item -ItemType Directory -Force (Join-Path $app 'bin')).FullName
 $licenses = (New-Item -ItemType Directory -Force (Join-Path $app 'LICENSES')).FullName
 
-Copy-Item (Join-Path $BinDir 'PocketShift.exe'), (Join-Path $BinDir 'pocketshift-cli.exe') $app
+Copy-Item (Join-Path $BinDir 'PortableShift.exe'), (Join-Path $BinDir 'portableshift-cli.exe') $app
 Copy-Item "$ffmpeg/bin/ffmpeg.exe", "$ffmpeg/bin/ffprobe.exe" $bin
 Copy-Item README.md $app
 
@@ -55,12 +55,12 @@ Copy-Item "$ffmpeg/licenses/LICENSE.md" (Join-Path $licenses 'FFmpeg-LICENSE.md'
     & "$bin/ffmpeg.exe" -hide_banner -buildconf
 ) | Set-Content (Join-Path $licenses 'FFMPEG-BUILD.txt')
 
-$zip = Join-Path $out 'PocketShift-windows-x64.zip'
+$zip = Join-Path $out 'PortableShift-windows-x64.zip'
 Compress-Archive -Path $app -DestinationPath $zip -Force
 
-$env:POCKETSHIFT_PAYLOAD = $app
-cargo build --release --target $target -p pocketshift-portable
-$env:POCKETSHIFT_PAYLOAD = $null
-$portable = Join-Path $out 'PocketShift-windows-x64-portable.exe'
-Copy-Item (Join-Path $built 'PocketShift-portable.exe') $portable -Force
+$env:PORTABLESHIFT_PAYLOAD = $app
+cargo build --release --target $target -p portableshift-portable
+$env:PORTABLESHIFT_PAYLOAD = $null
+$portable = Join-Path $out 'PortableShift-windows-x64-portable.exe'
+Copy-Item (Join-Path $built 'PortableShift-portable.exe') $portable -Force
 Get-Item $zip, $portable | Select-Object Name, Length

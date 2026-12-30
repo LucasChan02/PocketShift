@@ -1,16 +1,16 @@
-Installing PocketShift
+Installing PortableShift
 
-Drag PocketShift.app onto the Applications folder.
+Drag PortableShift.app onto the Applications folder.
 
-PocketShift is not notarized by Apple, so macOS blocks it the first time.
+PortableShift is not notarized by Apple, so macOS blocks it the first time.
 
   macOS 15 (Sequoia) and later:
-    Open PocketShift once and dismiss the warning. Then open System Settings >
+    Open PortableShift once and dismiss the warning. Then open System Settings >
     Privacy & Security, scroll down and choose "Open Anyway".
 
   macOS 14 (Sonoma) and earlier:
-    Right-click (or Control-click) PocketShift.app, choose Open, then Open again.
+    Right-click (or Control-click) PortableShift.app, choose Open, then Open again.
 
 If macOS says the app is damaged, run this in Terminal:
 
-    xattr -dr com.apple.quarantine /Applications/PocketShift.app
+    xattr -dr com.apple.quarantine /Applications/PortableShift.app

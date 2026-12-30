@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Builds dist/PocketShift-windows-x64-setup.exe with Inno Setup from the folder
+Builds dist/PortableShift-windows-x64-setup.exe with Inno Setup from the folder
 that package.ps1 staged. Installs Inno Setup with Chocolatey if it is missing.
 #>
 param([string]$OutDir = 'dist')
@@ -11,7 +11,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location $root
 $out = (Resolve-Path $OutDir).Path
-$source = Join-Path $out 'stage/PocketShift'
+$source = Join-Path $out 'stage/PortableShift'
 if (-not (Test-Path $source)) { throw "Run package.ps1 first: $source is missing." }
 
 function Find-Iscc {
@@ -33,4 +33,4 @@ if (-not $match) { throw 'No version in Cargo.toml.' }
 $version = $match.Matches[0].Groups[1].Value
 
 & $iscc "/DAppVersion=$version" "/DSourceDir=$source" "/DOutputDir=$out" `
-    "/DIconFile=$root\packaging\icons\pocketshift.ico" "$PSScriptRoot\installer.iss"
+    "/DIconFile=$root\packaging\icons\portableshift.ico" "$PSScriptRoot\installer.iss"

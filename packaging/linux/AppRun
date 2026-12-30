@@ -1,16 +1,16 @@
 #!/bin/sh
 # Starts the app, or with --cli the command-line program.
-here="$(dirname "$(readlink -f "$0")")/usr/lib/pocketshift"
-program=PocketShift
+here="$(dirname "$(readlink -f "$0")")/usr/lib/portableshift"
+program=PortableShift
 if [ "${1:-}" = "--cli" ]; then
     shift
-    program=pocketshift-cli
+    program=portableshift-cli
 fi
 
 # Settings stay beside the AppImage, leaving nothing in the home folder. A
 # folder named like the AppImage plus ".config" is the runtime's own way.
 if [ -n "${APPIMAGE:-}" ] && [ ! -d "$APPIMAGE.config" ]; then
-    export POCKETSHIFT_SETTINGS="${APPIMAGE%/*}/PocketShift.settings.json"
+    export PORTABLESHIFT_SETTINGS="${APPIMAGE%/*}/PortableShift.settings.json"
 fi
 
 # Without FUSE the AppImage unpacks itself into the temporary folder, and the

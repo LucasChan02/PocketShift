@@ -1,5 +1,5 @@
 #!/bin/bash
-# BtbN "addin", copied to addins/pocketshift.sh of the pinned checkout. It is
+# BtbN "addin", copied to addins/portableshift.sh of the pinned checkout. It is
 # sourced by generate.sh and build.sh after the variant.
 
 FF_CONFIGURE="$FF_CONFIGURE --disable-ffplay"

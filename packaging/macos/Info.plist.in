@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>PocketShift</string>
+    <string>PortableShift</string>
     <key>CFBundleDisplayName</key>
-    <string>PocketShift</string>
+    <string>PortableShift</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.lucaschan02.pocketshift</string>
+    <string>io.github.lucaschan02.PortableShift</string>
     <key>CFBundleExecutable</key>
-    <string>PocketShift</string>
+    <string>PortableShift</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>

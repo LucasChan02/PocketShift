@@ -74,7 +74,7 @@ jobs:
       - name: Check FFmpeg
         run: |
           test "$(command -v ffmpeg)" = "$RUNNER_TEMP/ffmpeg/bin/ffmpeg"
-          cargo run -p pocketshift-cli -- doctor
+          cargo run -p portableshift-cli -- doctor
       - run: cargo test --workspace
 
   package-linux:
@@ -99,10 +99,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: bash packaging/fonts/fetch.sh
       - run: bash packaging/linux/package.sh ffmpeg-dist dist
-      - run: bash packaging/smoke-test.sh dist/stage/PocketShift/pocketshift-cli PocketShift/bin/ffmpeg
+      - run: bash packaging/smoke-test.sh dist/stage/PortableShift/portableshift-cli PortableShift/bin/ffmpeg
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-linux-x64.tar.gz
+          path: dist/PortableShift-linux-x64.tar.gz
           archive: false
           if-no-files-found: error
 
@@ -112,12 +112,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      FLATPAK_ID: io.github.lucaschan02.PocketShift
+      FLATPAK_ID: io.github.lucaschan02.PortableShift
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: PocketShift-linux-x64.tar.gz
+          name: PortableShift-linux-x64.tar.gz
       - name: Install packaging tools
         run: |
           sudo apt-get update
@@ -125,21 +125,21 @@ jobs:
           # Flatpak's sandbox needs unprivileged user namespaces.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Unpack
-        run: tar -xzf PocketShift-linux-x64.tar.gz
-      - run: bash packaging/linux/formats.sh PocketShift dist
-      - run: bash packaging/linux/flatpak.sh PocketShift dist
+        run: tar -xzf PortableShift-linux-x64.tar.gz
+      - run: bash packaging/linux/formats.sh PortableShift dist
+      - run: bash packaging/linux/flatpak.sh PortableShift dist
       - name: Test the deb on Ubuntu 22.04
-        run: docker run --rm -v "$PWD:/src:ro" ubuntu:22.04 bash /src/packaging/linux/test-install.sh /src/dist/PocketShift-linux-x64.deb
+        run: docker run --rm -v "$PWD:/src:ro" ubuntu:22.04 bash /src/packaging/linux/test-install.sh /src/dist/PortableShift-linux-x64.deb
       - name: Test the rpm on Fedora
-        run: docker run --rm -v "$PWD:/src:ro" fedora:latest bash /src/packaging/linux/test-install.sh /src/dist/PocketShift-linux-x64.rpm
+        run: docker run --rm -v "$PWD:/src:ro" fedora:latest bash /src/packaging/linux/test-install.sh /src/dist/PortableShift-linux-x64.rpm
       - name: Test the AppImage
         run: |
           # Like the tarball, the AppImage uses the desktop's libraries; a runner
           # has no desktop.
           sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0
-          image=dist/PocketShift-linux-x64.AppImage
+          image=dist/PortableShift-linux-x64.AppImage
           "$image" --appimage-extract > /dev/null
-          bash packaging/smoke-test.sh squashfs-root/usr/lib/pocketshift/pocketshift-cli usr/lib/pocketshift/bin/ffmpeg
+          bash packaging/smoke-test.sh squashfs-root/usr/lib/portableshift/portableshift-cli usr/lib/portableshift/bin/ffmpeg
           # Unpacking itself must leave nothing behind, here or in the home folder.
           clean="$(mktemp -d)"
           mkdir "$clean/home" "$clean/tmp"
@@ -151,33 +151,33 @@ jobs:
           test "$code" = 124
       - name: Test the Flatpak
         run: |
-          flatpak install --user --noninteractive dist/PocketShift-linux-x64.flatpak
+          flatpak install --user --noninteractive dist/PortableShift-linux-x64.flatpak
           mkdir -p "$HOME/smoke"
-          printf '#!/bin/sh\nexec flatpak run --command=pocketshift-cli %s "$@"\n' "$FLATPAK_ID" > "$HOME/smoke/cli"
+          printf '#!/bin/sh\nexec flatpak run --command=portableshift-cli %s "$@"\n' "$FLATPAK_ID" > "$HOME/smoke/cli"
           chmod +x "$HOME/smoke/cli"
-          TMPDIR="$HOME/smoke" SMOKE_FFMPEG="$PWD/PocketShift/bin/ffmpeg" \
-            bash packaging/smoke-test.sh "$HOME/smoke/cli" /app/lib/pocketshift/bin/ffmpeg
+          TMPDIR="$HOME/smoke" SMOKE_FFMPEG="$PWD/PortableShift/bin/ffmpeg" \
+            bash packaging/smoke-test.sh "$HOME/smoke/cli" /app/lib/portableshift/bin/ffmpeg
           code=0
           xvfb-run -a timeout 20 flatpak run "$FLATPAK_ID" || code=$?
           test "$code" = 124
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-linux-x64.deb
+          path: dist/PortableShift-linux-x64.deb
           archive: false
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-linux-x64.rpm
+          path: dist/PortableShift-linux-x64.rpm
           archive: false
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-linux-x64.AppImage
+          path: dist/PortableShift-linux-x64.AppImage
           archive: false
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-linux-x64.flatpak
+          path: dist/PortableShift-linux-x64.flatpak
           archive: false
           if-no-files-found: error
 
@@ -212,25 +212,25 @@ jobs:
       - run: ./packaging/windows/package.ps1 -FFmpegDir ffmpeg-dist
       - name: Smoke test
         shell: bash
-        run: bash packaging/smoke-test.sh dist/stage/PocketShift/pocketshift-cli.exe PocketShift/bin/ffmpeg
+        run: bash packaging/smoke-test.sh dist/stage/PortableShift/portableshift-cli.exe PortableShift/bin/ffmpeg
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-windows-x64.zip
+          path: dist/PortableShift-windows-x64.zip
           archive: false
           if-no-files-found: error
       # It must start the app and leave nothing in the temporary folder.
       - name: Test the portable program
         run: |
-          $portable = Start-Process dist/PocketShift-windows-x64-portable.exe -PassThru
+          $portable = Start-Process dist/PortableShift-windows-x64-portable.exe -PassThru
           Start-Sleep 30
-          $app = Get-Process PocketShift -ErrorAction SilentlyContinue
+          $app = Get-Process PortableShift -ErrorAction SilentlyContinue
           if (-not $app) { throw 'the app did not start' }
           $app | Stop-Process -Force
           if (-not $portable.WaitForExit(30000)) { throw 'the portable program did not exit' }
-          if (Get-ChildItem $env:TEMP -Force -Filter '.pocketshift-*') { throw 'a temporary folder was left behind' }
+          if (Get-ChildItem $env:TEMP -Force -Filter '.portableshift-*') { throw 'a temporary folder was left behind' }
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-windows-x64-portable.exe
+          path: dist/PortableShift-windows-x64-portable.exe
           archive: false
           if-no-files-found: error
       # Optional: a failure here leaves the zip and the job as they are.
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: steps.installer.outcome == 'success'
         with:
-          path: dist/PocketShift-windows-x64-setup.exe
+          path: dist/PortableShift-windows-x64-setup.exe
           archive: false
           if-no-files-found: error
 
@@ -282,9 +282,9 @@ jobs:
       - run: bash packaging/fonts/fetch.sh
       - run: bash packaging/macos/package.sh ffmpeg-dist dist
       - name: Smoke test
-        run: bash packaging/smoke-test.sh dist/stage/PocketShift.app/Contents/MacOS/pocketshift-cli PocketShift.app/Contents/Resources/bin/ffmpeg
+        run: bash packaging/smoke-test.sh dist/stage/PortableShift.app/Contents/MacOS/portableshift-cli PortableShift.app/Contents/Resources/bin/ffmpeg
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/PocketShift-macos-arm64.dmg
+          path: dist/PortableShift-macos-arm64.dmg
           archive: false
           if-no-files-found: error

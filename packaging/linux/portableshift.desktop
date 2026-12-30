@@ -1,0 +1,12 @@
+# To add PortableShift to the application menu, set Exec to the full path of the
+# PortableShift program and Icon to the full path of portableshift.png, then copy this
+# file to ~/.local/share/applications/.
+[Desktop Entry]
+Type=Application
+Name=PortableShift
+Comment=Convert video and music for the PSP
+Exec=PortableShift
+Icon=portableshift
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;
+StartupWMClass=portableshift

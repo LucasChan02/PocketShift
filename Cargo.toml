@@ -1,20 +1,20 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/pocketshift-core",
-    "crates/pocketshift-cli",
-    "crates/pocketshift-gui",
-    "crates/pocketshift-portable",
+    "crates/portableshift-core",
+    "crates/portableshift-cli",
+    "crates/portableshift-gui",
+    "crates/portableshift-portable",
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.92"
 publish = false
 
 [workspace.dependencies]
-pocketshift-core = { path = "crates/pocketshift-core" }
+portableshift-core = { path = "crates/portableshift-core" }
 clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 fs4 = "1.1"

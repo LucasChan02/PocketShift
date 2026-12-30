@@ -20,10 +20,10 @@ else
         findutils xorg-x11-server-Xvfb xorg-x11-xauth
 fi
 
-bash "$packaging/smoke-test.sh" /usr/bin/pocketshift-cli /usr/lib/pocketshift/bin/ffmpeg
+bash "$packaging/smoke-test.sh" /usr/bin/portableshift-cli /usr/lib/portableshift/bin/ffmpeg
 
 # Still running when the time is up means it started.
 code=0
-xvfb-run -a timeout 20 PocketShift || code=$?
+xvfb-run -a timeout 20 PortableShift || code=$?
 [[ $code == 124 ]] || { echo "the app exited with $code" >&2; exit 1; }
 echo "app started"

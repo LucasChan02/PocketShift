@@ -1,8 +1,8 @@
-# PocketShift
+# PortableShift
 
-PocketShift converts video and audio files for the PlayStation Portable. It runs on Windows, Linux and macOS, and includes FFmpeg and fonts for Chinese, Japanese and Korean subtitles.
+PortableShift converts video and audio files for the PlayStation Portable. It runs on Windows, Linux and macOS, and includes FFmpeg and fonts for Chinese, Japanese and Korean subtitles.
 
-![PocketShift with four videos in the Video queue](docs/screenshot.png)
+![PortableShift with four videos in the Video queue](docs/screenshot.png)
 
 ## Features
 
@@ -15,22 +15,24 @@ PocketShift converts video and audio files for the PlayStation Portable. It runs
 
 ## Install
 
-Get your package from the [latest release](https://github.com/LucasChan02/PocketShift/releases/latest).
+Get your package from the [latest release](https://github.com/LucasChan02/PortableShift/releases/latest).
 
 | System | Package |
 |---|---|
-| Windows 10 or 11, x64 | Setup program or ZIP |
+| Windows 10 or 11, x64 | Setup program, portable EXE or ZIP |
 | Linux, x64 (glibc 2.35 or later) | `.deb`, `.rpm`, AppImage, Flatpak or `.tar.gz` |
 | macOS 11 or later, Apple silicon (best effort) | `.dmg` |
 
 On Linux, install or run the file you downloaded:
 
 ```sh
-sudo apt install ./PocketShift-linux-x64.deb
-sudo dnf install ./PocketShift-linux-x64.rpm
-flatpak install --user ./PocketShift-linux-x64.flatpak
-chmod +x PocketShift-linux-x64.AppImage && ./PocketShift-linux-x64.AppImage
+sudo apt install ./PortableShift-linux-x64.deb
+sudo dnf install ./PortableShift-linux-x64.rpm
+flatpak install --user ./PortableShift-linux-x64.flatpak
+chmod +x PortableShift-linux-x64.AppImage && ./PortableShift-linux-x64.AppImage
 ```
+
+The portable EXE and the AppImage run without installing. Each keeps its settings in `PortableShift.settings.json` beside it.
 
 The programs are not signed. On Windows, select **More info**, then **Run anyway**. On macOS 15 and later, select **Open Anyway** under **System Settings → Privacy & Security**. On earlier versions, right-click the app and choose **Open**.
 
@@ -54,14 +56,14 @@ Settings are chosen for PSP system software 6.6x.
 ## Command line
 
 ```sh
-pocketshift-cli convert -m video "Movie.mkv" -o "PSP Export"
-pocketshift-cli convert -m audio "Concert.mkv"
-pocketshift-cli convert -m video --crf 18 --max-video-bitrate 6000 "Movie.mkv"
-pocketshift-cli convert -m video --tune animation "Anime.mkv"
-pocketshift-cli convert --help
+portableshift-cli convert -m video "Movie.mkv" -o "PSP Export"
+portableshift-cli convert -m audio "Concert.mkv"
+portableshift-cli convert -m video --crf 18 --max-video-bitrate 6000 "Movie.mkv"
+portableshift-cli convert -m video --tune animation "Anime.mkv"
+portableshift-cli convert --help
 ```
 
-In the AppImage, use `--cli` in place of `pocketshift-cli`. In the Flatpak, use `flatpak run --command=pocketshift-cli io.github.lucaschan02.PocketShift`.
+In the AppImage, use `--cli` in place of `portableshift-cli`. In the Flatpak, use `flatpak run --command=portableshift-cli io.github.lucaschan02.PortableShift`.
 
 ## Build from source
 
@@ -69,7 +71,7 @@ You need Rust 1.92 or later, and FFmpeg with libx264 and libmp3lame (plus libass
 
 ```sh
 bash packaging/fonts/fetch.sh
-cargo run --release -p pocketshift-gui
+cargo run --release -p portableshift-gui
 ```
 
-Licenses of the bundled parts are in each package's `LICENSES` folder and in [NOTICE.md](https://github.com/LucasChan02/PocketShift/blob/main/design/NOTICE.md).
+Licenses of the bundled parts are in each package's `LICENSES` folder and in [NOTICE.md](https://github.com/LucasChan02/PortableShift/blob/main/design/NOTICE.md).

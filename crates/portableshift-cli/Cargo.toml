@@ -1,0 +1,25 @@
+[package]
+name = "portableshift-cli"
+description = "Command-line front end for PortableShift"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+# Distinct from the GUI's PortableShift executable on case-insensitive file systems.
+name = "portableshift-cli"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+ctrlc.workspace = true
+portableshift-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

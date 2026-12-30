@@ -4,17 +4,17 @@
 [Setup]
 ; Identifies the application across versions. Never change it.
 AppId={{8D5B2C7E-4F1A-4B0E-9C3D-6A2E7F90B154}
-AppName=PocketShift
+AppName=PortableShift
 AppVersion={#AppVersion}
-AppPublisher=PocketShift
-DefaultDirName={autopf}\PocketShift
+AppPublisher=PortableShift
+DefaultDirName={autopf}\PortableShift
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename=PocketShift-windows-x64-setup
+OutputBaseFilename=PortableShift-windows-x64-setup
 SetupIconFile={#IconFile}
-UninstallDisplayIcon={app}\PocketShift.exe
+UninstallDisplayIcon={app}\PortableShift.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -24,10 +24,10 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdi
 
 [UninstallDelete]
 ; The settings the app saves.
-Type: filesandordirs; Name: "{userappdata}\PocketShift"
+Type: filesandordirs; Name: "{userappdata}\PortableShift"
 
 [Icons]
-Name: "{autoprograms}\PocketShift"; Filename: "{app}\PocketShift.exe"
+Name: "{autoprograms}\PortableShift"; Filename: "{app}\PortableShift.exe"
 
 [Run]
-Filename: "{app}\PocketShift.exe"; Description: "Start PocketShift"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\PortableShift.exe"; Description: "Start PortableShift"; Flags: nowait postinstall skipifsilent

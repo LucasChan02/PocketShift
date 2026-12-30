@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks that an FFmpeg build has everything PocketShift uses, then runs short
+# Checks that an FFmpeg build has everything PortableShift uses, then runs short
 # real encodes through it. Works on Linux, macOS and Windows (Git Bash).
 #
 #   packaging/ffmpeg/verify.sh <directory containing ffmpeg and ffprobe>
@@ -48,7 +48,7 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 run() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 
-printf '1\n00:00:00,000 --> 00:00:01,000\nPocketShift\n' > subs.srt
+printf '1\n00:00:00,000 --> 00:00:01,000\nPortableShift\n' > subs.srt
 
 echo "PSP video: libx264 + libfdk_aac"
 run -f lavfi -i testsrc2=size=640x360:rate=30:duration=1 \
