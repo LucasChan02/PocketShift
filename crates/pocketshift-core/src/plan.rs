@@ -207,10 +207,6 @@ impl Settings {
         })
     }
 
-    /// Requested kind of output.
-    pub fn mode(&self) -> Mode {
-        self.mode
-    }
     /// Requested quality preset.
     pub fn quality(&self) -> Quality {
         self.quality
@@ -218,10 +214,6 @@ impl Settings {
     /// Requested framing.
     pub fn framing(&self) -> Framing {
         self.framing
-    }
-    /// Requested subtitle handling.
-    pub fn subtitles(&self) -> SubtitleMode {
-        self.subtitles
     }
     /// Requested subtitle size.
     pub fn subtitle_size(&self) -> SubtitleSize {
@@ -321,8 +313,8 @@ pub struct Plan {
     pub bt709_source: bool,
     /// Cover art stream to embed in music.
     pub cover: Option<u32>,
-    /// Sample rate of a video's soundtrack. A 44.1 kHz source keeps its rate;
-    /// everything else uses 48 kHz, so typical video audio isn't resampled.
+    /// Sample rate of a video's soundtrack. A source rate in
+    /// [`profile::AUDIO_RATES`] is kept; anything else uses 48 kHz.
     pub audio_rate: u32,
 }
 
@@ -366,10 +358,15 @@ impl Plan {
         self.settings.tuning.encoding(self.settings.quality)
     }
 
-    /// Picture size written: 480x272 when cropping to fill, otherwise the
-    /// largest even size fitting 480x272 at the source's display aspect.
+    /// Picture size written: the source's own when its video is copied,
+    /// 480x272 when cropping to fill, otherwise the largest even size fitting
+    /// 480x272 at the source's display aspect.
     pub fn output_size(&self) -> (u32, u32) {
-        output_size(self.display_size, self.settings.framing)
+        if self.preserve_video {
+            self.display_size
+        } else {
+            output_size(self.display_size, self.settings.framing)
+        }
     }
 
     /// Whether the encode runs an analysis pass first.
@@ -449,12 +446,7 @@ pub fn plan_for(
         .take(100)
         .collect();
     let frame_rate = video.map(FrameRate::for_stream);
-    let hdr = video.is_some_and(|v| {
-        matches!(
-            v.color_transfer.as_deref(),
-            Some("smpte2084" | "arib-std-b67")
-        )
-    });
+    let hdr = video.is_some_and(Stream::is_hdr);
     let bt2020 = hdr
         || video.is_some_and(|v| {
             v.color_primaries.as_deref() == Some("bt2020")

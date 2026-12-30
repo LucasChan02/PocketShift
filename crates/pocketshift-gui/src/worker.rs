@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{Future, Stream};
 use pocketshift_core::convert::Destination;
+use pocketshift_core::device;
 use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::Settings;
 use pocketshift_core::series::external_subtitles;
 use pocketshift_core::tools::Tools;
 use pocketshift_core::tracks::Choices;
-use pocketshift_core::{Error, device};
 
 use crate::queue::{Failure, FileInfo, Outcome};
 
@@ -87,7 +87,6 @@ pub fn run(
                     path: done.path,
                 }),
                 Err(_) if cancel.is_cancelled() => break,
-                Err(Error::Cancelled) => break,
                 Err(error) => send(Event::Failed(job.id, error.into())),
             }
         }

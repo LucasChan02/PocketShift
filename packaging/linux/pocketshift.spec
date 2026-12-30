@@ -31,7 +31,7 @@ Recommends: xdg-desktop-portal
 Recommends: xdg-utils
 
 %description
-A desktop app and command-line program with their own FFmpeg and a font for
+A desktop app and command-line program with their own FFmpeg and fonts for
 Chinese, Japanese and Korean subtitles.
 
 %install

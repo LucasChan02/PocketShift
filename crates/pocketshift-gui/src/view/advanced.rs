@@ -55,11 +55,7 @@ impl App {
         let heading = row![
             self.body(label).size(12).color(token::TEXT_SECONDARY),
             Space::new().width(Fill),
-            self.body(shown).size(12).color(if idle {
-                token::TEXT_PRIMARY
-            } else {
-                token::TEXT_DISABLED
-            }),
+            self.body(shown).size(12).color(super::shade(idle)),
         ]
         .spacing(8);
         let mut content = column![heading].spacing(4);
@@ -206,7 +202,7 @@ impl App {
                 |index| Knob::Effort(tune::EFFORTS[index as usize]),
                 idle,
             ))
-            .push(self.editor_tune(now.tune, idle))
+            .push(self.encoder_tune(now.tune, idle))
             .push(self.dial(
                 lang.keyframe_interval(),
                 lang.frames(now.keyframe),
@@ -234,7 +230,7 @@ impl App {
         controls.into()
     }
 
-    fn editor_tune(&self, tune: Tune, idle: bool) -> Element<'_, Message> {
+    fn encoder_tune(&self, tune: Tune, idle: bool) -> Element<'_, Message> {
         let lang = self.lang;
         let control = self.choose(
             &[Tune::None, Tune::Film, Tune::Animation],

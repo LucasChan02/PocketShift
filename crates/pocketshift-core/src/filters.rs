@@ -72,56 +72,43 @@ pub fn video_filter(
     // Work from display aspect ratio, including anamorphic pixel sizes and
     // autorotation. Both dimensions must be even for 4:2:0.
     let fit = plan.settings.framing() == Framing::Fit;
-    let bound = if fit { "min" } else { "max" };
     let (target_width, target_height) = plan.output_size();
+    // A fit picture is scaled straight to its final size. A fill picture is
+    // scaled to cover the screen and then cut back to it.
     let (width, height) = if fit {
         (target_width.to_string(), target_height.to_string())
     } else {
         (
-            format!("max(2,2*round({bound}(480,272*dar)/2))"),
-            format!("max(2,2*round({bound}(272,480/dar)/2))"),
+            "max(2,2*round(max(480,272*dar)/2))".to_owned(),
+            "max(2,2*round(max(272,480/dar)/2))".to_owned(),
         )
     };
-    // The fit picture is already its final size; only a fill picture is cut
-    // back to the screen.
-    let finish = (!fit).then_some("crop=480:272");
     let head = format!("[0:{index}]bwdif=mode=send_frame:deint=interlaced");
     let mut chain = vec![head, format!("fps={rate}:start_time=0")];
-    if plan.hdr {
-        // Resize at the native depth before converting to floating-point RGB.
+    if plan.bt2020 {
+        // HDR and SDR BT.2020 both become BT.709. Resize at the native depth
+        // before converting colours.
         chain.push(format!(
             "scale=w='{width}':h='{height}':flags=lanczos+accurate_rnd+full_chroma_int"
         ));
-        // With incomplete PQ/HLG tags, assume the usual BT.2020 values.
+        // With incomplete tags, assume the usual BT.2020 values.
         if plan.assume_matrix {
             chain.push("setparams=colorspace=bt2020nc".into());
         }
         if plan.assume_primaries {
             chain.push("setparams=color_primaries=bt2020".into());
         }
-        chain.extend(
-            [
-                "zscale=t=linear:npl=100",
-                "format=gbrpf32le",
-                "zscale=p=bt709",
-                "tonemap=tonemap=mobius:desat=2",
-                "zscale=t=bt709:p=bt709:m=170m:r=limited:dither=error_diffusion",
-            ]
-            .map(String::from),
-        );
-    } else if plan.bt2020 {
-        // SDR BT.2020 threatens the same playback failure as HDR's wide
-        // gamut, so convert it to BT.709 as well.
-        chain.push(format!(
-            "scale=w='{width}':h='{height}':flags=lanczos+accurate_rnd+full_chroma_int"
-        ));
-        if plan.assume_matrix {
-            chain.push("setparams=colorspace=bt2020nc".into());
-        }
-        if plan.assume_primaries {
-            chain.push("setparams=color_primaries=bt2020".into());
-        }
-        if plan.assume_transfer {
+        if plan.hdr {
+            chain.extend(
+                [
+                    "zscale=t=linear:npl=100",
+                    "format=gbrpf32le",
+                    "zscale=p=bt709",
+                    "tonemap=tonemap=mobius:desat=2",
+                ]
+                .map(String::from),
+            );
+        } else if plan.assume_transfer {
             chain.push("setparams=color_trc=bt709".into());
         }
         chain.push("zscale=t=bt709:p=bt709:m=170m:r=limited:dither=error_diffusion".into());
@@ -139,17 +126,17 @@ pub fn video_filter(
     }
     chain.extend(["setsar=1", "format=yuv420p"].map(String::from));
 
-    // Subtitles go on the finished frame so that cropping can't cut them. The
-    // exception is ASS with Fit, drawn on the picture so that positioned signs
-    // stay where they belong.
+    // A fill picture is cropped before subtitles are drawn so that they aren't
+    // cut. Styled ASS on a fit picture also gets the source size, so that
+    // positioned signs stay where they belong.
     let text = match &plan.subtitle {
         Some(Subtitle::Text { order, .. }) => Some((source, Some(*order))),
         Some(Subtitle::File(file)) => Some((file.as_path(), None)),
         _ => None,
     };
     let on_picture = plan.styled_subtitle && fit;
-    if !on_picture && let Some(finish) = finish {
-        chain.push(finish.to_owned());
+    if !fit {
+        chain.push("crop=480:272".to_owned());
     }
     let mut graph = chain.join(",").into_bytes();
     if let Some((file, track)) = text {
@@ -174,9 +161,6 @@ pub fn video_filter(
             style += &format!("Fontsize={size},Outline=1.2,MarginV=8");
             graph.extend(format!(":force_style={}", filter_escape(&style)).bytes());
         }
-    }
-    if on_picture && let Some(finish) = finish {
-        graph.extend(format!(",{finish}").bytes());
     }
     if let Some(Subtitle::Bitmap { stream, .. }) = plan.subtitle {
         let height = plan

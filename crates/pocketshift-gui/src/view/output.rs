@@ -362,8 +362,9 @@ impl App {
                     .style(theme::note),
             );
         }
-        let running_here = self.running.as_ref().is_some_and(|r| r.mode == self.mode);
-        if running_here && let Some((current, total, share)) = self.batch_progress() {
+        if self.running_here()
+            && let Some((current, total, share)) = self.batch_progress()
+        {
             area = area.push(
                 column![
                     self.hint(lang.batch_progress(current, total)),
@@ -403,7 +404,7 @@ impl App {
                 (label, Icon::Play, ready)
             }
         };
-        let style: ButtonStyle = if matches!(&self.running, Some(run) if run.mode == mode) {
+        let style: ButtonStyle = if self.running_here() {
             theme::danger
         } else {
             theme::primary

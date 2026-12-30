@@ -7,6 +7,7 @@ mod queue;
 mod settings;
 
 use std::fmt;
+use std::path::Path;
 
 use iced::widget::{
     Space, Text, button, center, column, container, mouse_area, opaque, pick_list, row, stack,
@@ -89,6 +90,13 @@ fn shorten(name: &str, max: usize) -> String {
         })
         .collect();
     format!("{head}…{}", tail.into_iter().collect::<String>())
+}
+
+/// The file name of `path` as text, empty when it has none.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 // --- Small widgets -----------------------------------------------------------------
@@ -363,7 +371,7 @@ impl App {
             tab(Mode::Audio, Icon::Audio, lang.audio()),
         ])
         .padding(1)
-        .style(theme::switcher(true));
+        .style(theme::switcher);
         let mut bar = row![
             brand,
             Space::new().width(32.0),

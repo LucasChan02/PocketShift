@@ -6,10 +6,13 @@ use std::process::Command;
 /// Opens the file manager with `path` selected (or its folder, where
 /// selection isn't supported).
 pub fn reveal(path: &Path) {
+    // Explorer reads its own command line: only the path may be quoted.
     #[cfg(windows)]
-    let result = Command::new("explorer")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
+    let result = std::os::windows::process::CommandExt::raw_arg(
+        &mut Command::new("explorer"),
+        format!("/select,\"{}\"", path.display()),
+    )
+    .spawn();
     #[cfg(target_os = "macos")]
     let result = Command::new("open").arg("-R").arg(path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]

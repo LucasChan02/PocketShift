@@ -742,6 +742,57 @@ fn a_tuned_video_is_encoded_again_instead_of_copied() {
 }
 
 #[test]
+fn a_compatible_video_smaller_than_the_screen_is_copied_at_its_own_size() {
+    let engine = require_engine!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("small.mp4");
+    ffmpeg(
+        &engine,
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=sample_rate=48000:duration=1",
+            "-c:v",
+            "libx264",
+            "-profile:v",
+            "main",
+            "-pix_fmt",
+            "yuv420p",
+            "-refs",
+            "3",
+            "-bf",
+            "1",
+            "-x264-params",
+            "b-pyramid=none",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-f",
+            "psp",
+        ],
+    );
+    let output = convert(
+        &engine,
+        &source,
+        settings(Mode::Video, Quality::Best),
+        &dir.path().join("out"),
+    );
+    assert!(output.done.plan.preserve_video);
+    let info = inspect(&engine.tools, &output.done.path).unwrap();
+    assert_eq!(
+        (info.video[0].width, info.video[0].height),
+        (Some(320), Some(240))
+    );
+}
+
+#[test]
 fn music_as_aac_and_at_a_chosen_bit_rate() {
     let engine = require_engine!();
     let dir = tempfile::tempdir().unwrap();

@@ -91,7 +91,6 @@ pub fn page(_: &Theme) -> container::Style {
 pub fn header(_: &Theme) -> container::Style {
     container::Style {
         background: Some(BACKGROUND.into()),
-        border: square(0.0, BORDER_SUBTLE),
         ..container::Style::default()
     }
 }
@@ -167,16 +166,12 @@ pub fn note(_: &Theme) -> container::Style {
     }
 }
 
-/// Error banner shown when FFmpeg is missing.
+/// Error banner shown when FFmpeg can't be used.
 pub fn error_banner(_: &Theme) -> container::Style {
     container::Style {
         background: Some(color!(0x2d1a1c).into()),
         text_color: Some(TEXT_PRIMARY),
-        border: Border {
-            color: ERROR,
-            width: 1.0,
-            radius: Radius::from(0.0),
-        },
+        border: square(1.0, ERROR),
         ..container::Style::default()
     }
 }
@@ -301,8 +296,6 @@ pub fn switch(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
             (Some(TEXT_PRIMARY), TEXT_INVERSE)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             (Some(LAYER_HOVER_01), TEXT_PRIMARY)
-        } else if status == button::Status::Disabled {
-            (None, TEXT_DISABLED)
         } else {
             (None, TEXT_SECONDARY)
         };
@@ -317,10 +310,10 @@ pub fn switch(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 }
 
 /// Outline around the content switcher.
-pub fn switcher(enabled: bool) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
+pub fn switcher(_: &Theme) -> container::Style {
+    container::Style {
         border: Border {
-            color: if enabled { TEXT_PRIMARY } else { TEXT_DISABLED },
+            color: TEXT_PRIMARY,
             width: 1.0,
             radius: Radius::from(4.0),
         },

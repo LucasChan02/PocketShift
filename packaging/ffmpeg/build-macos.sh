@@ -23,11 +23,11 @@ X264_COMMIT=0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee
 FDK_COMMIT=716f4394641d53f0d79c9ddac3fa93b03a49f278   # v2.0.3
 ZIMG_COMMIT=f819b14e8f39d1282400b0d9543e8ef73c1b2bbd  # release-3.0.6
 SOXR_COMMIT=945b592b70470e29f917f4de89b4281fbbd540c0  # 0.1.3
-DAV1D_COMMIT=6c7bee685677fd997a431302be4fea8ea4017606 # 1.5.5
+DAV1D_COMMIT=fea5342874fecce9020b0580073962b1e4999b15 # 1.6.0
 LAME_URL=https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
 LAME_SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
-FREETYPE_URL=https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz
-FREETYPE_SHA256=36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f
+FREETYPE_URL=https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
+FREETYPE_SHA256=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
 FRIBIDI_URL=https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
 FRIBIDI_SHA256=1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f
 HARFBUZZ_URL=https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
@@ -174,8 +174,8 @@ done
 cat > "$out/SOURCE.txt" <<EOF
 FFmpeg $FFMPEG_TAG ($FFMPEG_COMMIT), https://github.com/FFmpeg/FFmpeg
 Built by packaging/ffmpeg/build-macos.sh for macOS $MACOSX_DEPLOYMENT_TARGET and later (arm64),
-with x264, LAME 3.100, fdk-aac 2.0.3, zimg 3.0.6, soxr 0.1.3, dav1d 1.5.5,
-FreeType 2.14.3, FriBidi 1.0.18, HarfBuzz 15.2.0 and libass 0.17.5.
+with x264, LAME 3.100, fdk-aac 2.0.3, zimg 3.0.6, soxr 0.1.3, dav1d 1.6.0,
+FreeType 2.15.0, FriBidi 1.0.18, HarfBuzz 15.2.0 and libass 0.17.5.
 This is a non-free build (--enable-nonfree): FFmpeg's licence does not permit
 redistributing it.
 EOF

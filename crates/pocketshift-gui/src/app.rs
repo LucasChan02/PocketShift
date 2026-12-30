@@ -9,7 +9,7 @@ use iced::window;
 use iced::{Event, Font, Subscription, Task, keyboard};
 use pocketshift_core::caps::Capabilities;
 use pocketshift_core::convert::Destination;
-use pocketshift_core::encode::CancelToken;
+use pocketshift_core::encode::{CancelToken, Engine};
 use pocketshift_core::plan::{
     Framing, Mode, Quality, Settings, SubtitleFont, SubtitleMode, SubtitleSize,
 };
@@ -281,6 +281,13 @@ pub enum Message {
     CloseRequested,
 }
 
+/// Reads the tracks of rows waiting in one queue.
+fn probe(engine: Engine, mode: Mode, rows: Vec<(u64, PathBuf)>) -> Task<Message> {
+    Task::run(worker::probe(engine, rows), move |(id, info)| {
+        Message::Probed(mode, id, info)
+    })
+}
+
 /// The language of the computer's user interface.
 fn system_language() -> Lang {
     sys_locale::get_locale().map_or(Lang::En, |locale| Lang::from_locale(&locale))
@@ -405,9 +412,13 @@ impl App {
             Event::Window(window::Event::FileHovered(_)) => Some(Message::FileHovered),
             Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
             Event::Window(window::Event::FilesHoveredLeft) => Some(Message::HoverLeft),
-            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                shortcut(&key, modifiers).map(Message::Key)
-            }
+            // A held key counts once, or it would start and then stop a run.
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key,
+                modifiers,
+                repeat: false,
+                ..
+            }) => shortcut(&key, modifiers).map(Message::Key),
             _ => None,
         });
         Subscription::batch([
@@ -590,10 +601,9 @@ impl App {
         self.place_subtitles();
         match &self.engine {
             // Rows added before the check ends are read when it does.
-            EngineState::Ready(encoder) if !added.is_empty() => Task::run(
-                worker::probe(encoder.engine.clone(), added),
-                move |(id, info)| Message::Probed(mode, id, info),
-            ),
+            EngineState::Ready(encoder) if !added.is_empty() => {
+                probe(encoder.engine.clone(), mode, added)
+            }
             _ => Task::none(),
         }
     }
@@ -636,7 +646,10 @@ impl App {
             Ok(info) if mode == Mode::Video && info.tracks.video_size.is_none() => {
                 // One way only: video files can give audio, not the reverse.
                 if let Some(index) = self.video.items.iter().position(|item| item.id == id) {
-                    self.refused.push(self.video.items.remove(index).path);
+                    let path = self.video.items.remove(index).path;
+                    if !self.refused.contains(&path) {
+                        self.refused.push(path);
+                    }
                     self.notice = Some(Notice::NoVideo(self.refused.len()));
                 }
             }
@@ -658,16 +671,20 @@ impl App {
     }
 
     fn report(&mut self, id: u64, pick: Pick, spread: &Spread) {
-        self.notice = if spread.applied > 0 || spread.missed > 0 {
-            Some(Notice::Series {
+        if spread.applied > 0 || spread.missed > 0 {
+            self.notice = Some(Notice::Series {
                 applied: spread.applied,
                 missed: spread.missed,
-            })
+            });
         } else if spread.available > 0 {
-            Some(Notice::OnlyThisFile { id, pick })
-        } else {
-            None
-        };
+            self.notice = Some(Notice::OnlyThisFile { id, pick });
+        } else if matches!(
+            self.notice,
+            Some(Notice::Series { .. } | Notice::OnlyThisFile { .. })
+        ) {
+            // Only a choice's own messages are out of date now.
+            self.notice = None;
+        }
     }
 
     fn mode_of(&self, id: u64) -> Mode {
@@ -676,6 +693,13 @@ impl App {
         } else {
             Mode::Video
         }
+    }
+
+    /// Whether the queue on screen is being converted.
+    pub fn running_here(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|run| run.mode == self.mode)
     }
 
     /// Whether the running batch includes this row, so it can't change.
@@ -723,9 +747,7 @@ impl App {
                             .filter(|item| item.state == State::Reading)
                             .map(|item| (item.id, item.path.clone()))
                             .collect();
-                        Task::run(worker::probe(engine.clone(), waiting), move |(id, info)| {
-                            Message::Probed(mode, id, info)
-                        })
+                        probe(engine.clone(), mode, waiting)
                     });
                     return Task::batch(tasks);
                 }
@@ -872,11 +894,7 @@ impl App {
                 }
             }
             Message::ClearAll => {
-                if self
-                    .running
-                    .as_ref()
-                    .is_none_or(|run| run.mode != self.mode)
-                {
+                if !self.running_here() {
                     let mode = self.mode;
                     self.queue_mut(mode).clear();
                     if mode == Mode::Video {
@@ -1005,6 +1023,12 @@ impl App {
                 self.target_chosen = false;
                 self.auto_psp = defaults.auto_psp;
                 self.open_when_done = defaults.open_when_done;
+                // A PSP that is already connected is picked up again.
+                if self.auto_psp
+                    && let [psp] = self.psps.as_slice()
+                {
+                    self.target = Target::Psp(psp.clone());
+                }
                 return self.update(Message::SetLanguage(Language::System));
             }
             Message::DismissNotice => self.clear_notice(),
@@ -1045,12 +1069,11 @@ impl App {
                     self.pick(id, Pick::Audio(stream));
                 }
             }
+            // Rows in a running batch are frozen, so the rest can change.
             Message::ApplyToSeries(id, pick) => {
                 let mode = self.mode_of(id);
-                if self.running.as_ref().is_none_or(|run| run.mode != mode) {
-                    let spread = self.queue_mut(mode).apply_to_series(id, pick.clone());
-                    self.report(id, pick, &spread);
-                }
+                let spread = self.queue_mut(mode).apply_to_series(id, pick.clone());
+                self.report(id, pick, &spread);
             }
             Message::CopyToAudio(id) => {
                 if let Some(path) = self.video.get(id).map(|item| item.path.clone()) {
@@ -1398,6 +1421,17 @@ mod tests {
         assert!(app.video_tuning.replaces_preset());
         let _ = app.update(Message::Reset);
         assert_eq!(app.video_tuning.tune, Tune::None);
+    }
+
+    #[test]
+    fn placing_a_subtitle_keeps_the_notice_about_refused_files() {
+        let mut app = app();
+        let paths = ["Film.mkv", "Film.srt", "song.flac"].map(PathBuf::from);
+        let _ = app.update(Message::Added(Mode::Video, paths.to_vec()));
+        let ids: Vec<u64> = app.video.items.iter().map(|item| item.id).collect();
+        let _ = app.update(Message::Probed(Mode::Video, ids[1], Ok(info(false))));
+        let _ = app.update(Message::Probed(Mode::Video, ids[0], Ok(info(true))));
+        assert_eq!(app.notice, Some(Notice::NoVideo(1)));
     }
 
     #[test]

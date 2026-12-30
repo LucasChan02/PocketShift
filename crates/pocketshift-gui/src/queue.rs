@@ -129,7 +129,10 @@ impl Item {
     pub fn choices(&self, mode: Mode, policy: SubtitleMode, caps: &Capabilities) -> Choices {
         Choices {
             audio_track: self.audio,
-            subtitle: (mode == Mode::Video).then(|| self.effective_subtitle(policy, caps)),
+            // A file that was never read, and has no choice of its own, is
+            // left to the queue's default rather than forced to none.
+            subtitle: (mode == Mode::Video && (self.info.is_some() || self.subtitle.is_some()))
+                .then(|| self.effective_subtitle(policy, caps)),
         }
     }
 
@@ -175,6 +178,13 @@ impl Rule {
         // A chosen file may match by name alone, without episode numbers.
         matches!(self.pick, Pick::Subtitle(SubtitleChoice::File(_)))
             || series::same_series(&self.path, path)
+    }
+
+    /// Whether a choice for `path` competes with this rule. A chosen file
+    /// covers any name, but must not hold back another series.
+    fn rivals(&self, path: &Path) -> bool {
+        series::same_series(&self.path, path)
+            || (series::episode_in(path).is_none() && self.covers(path))
     }
 
     /// Repeats the choice on `item`; `false` when it has nothing that matches.
@@ -324,13 +334,17 @@ impl Queue {
         let earlier = self
             .rules
             .iter()
-            .position(|r| r.same_kind(&pick) && (r.anchor == id || r.covers(&rule.path)));
+            .position(|r| r.same_kind(&pick) && (r.anchor == id || r.rivals(&rule.path)));
         match earlier {
             Some(index) if self.rules[index].anchor != id => Spread {
                 available: self
                     .items
                     .iter()
-                    .filter(|item| item.id != id && series::same_series(&rule.path, &item.path))
+                    .filter(|item| {
+                        item.id != id
+                            && !self.frozen.contains(&item.id)
+                            && series::same_series(&rule.path, &item.path)
+                    })
                     .count(),
                 ..Spread::default()
             },
@@ -349,7 +363,7 @@ impl Queue {
             return Spread::default();
         };
         self.rules
-            .retain(|r| !(r.same_kind(&pick) && r.covers(&rule.path)));
+            .retain(|r| !(r.same_kind(&pick) && r.rivals(&rule.path)));
         self.spread(rule, true)
     }
 
@@ -431,6 +445,24 @@ mod tests {
             .get(id)
             .unwrap()
             .effective_subtitle(SubtitleMode::Default, &caps())
+    }
+
+    #[test]
+    fn a_file_chosen_for_one_series_does_not_hold_back_another() {
+        let mut queue = queue(&["Show - 01.mkv", "Other - 01.mkv", "Other - 02.mkv"]);
+        let file = SubtitleChoice::File("/videos/Show - 01.srt".into());
+        queue.pick(1, Pick::Subtitle(file));
+        let chinese = SubtitleChoice::Track(3);
+        let spread = queue.pick(2, Pick::Subtitle(chinese.clone()));
+        assert_eq!((spread.applied, spread.available), (1, 0));
+        assert_eq!(shown(&queue, 3), chinese);
+    }
+
+    #[test]
+    fn a_file_that_was_never_read_follows_the_queue_default() {
+        let item = Item::new(1, "/videos/a.mkv".into());
+        let choices = item.choices(Mode::Video, SubtitleMode::Default, &caps());
+        assert_eq!(choices.subtitle, None);
     }
 
     #[test]

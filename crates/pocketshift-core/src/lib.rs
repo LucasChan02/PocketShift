@@ -21,7 +21,8 @@
 //! | [`charset`] | Converting subtitle files to UTF-8 |
 //! | [`ass`], [`fonts`] | Subtitle size and fonts |
 //! | [`naming`] | FAT-safe output names |
-//! | [`framerate`] | Mapping source frame rates to PSP cadences |
+//! | [`framerate`] | Choosing the output frame rate |
+//! | [`tuning`] | Encoder values that replace a preset's |
 //! | [`device`] | Finding mounted PSP storage |
 
 pub mod ass;

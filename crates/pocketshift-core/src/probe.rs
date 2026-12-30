@@ -50,9 +50,6 @@ pub struct ProbeReport {
 pub struct Format {
     pub format_name: Option<String>,
     pub duration: Option<String>,
-    pub size: Option<String>,
-    pub bit_rate: Option<String>,
-    pub nb_streams: Option<u32>,
     pub tags: BTreeMap<String, String>,
 }
 
@@ -75,18 +72,15 @@ pub struct Stream {
     pub height: Option<u32>,
     pub pix_fmt: Option<String>,
     pub sample_aspect_ratio: Option<String>,
-    pub display_aspect_ratio: Option<String>,
     pub field_order: Option<String>,
     pub has_b_frames: Option<i64>,
     pub avg_frame_rate: Option<String>,
     pub r_frame_rate: Option<String>,
-    pub color_range: Option<String>,
     pub color_space: Option<String>,
     pub color_transfer: Option<String>,
     pub color_primaries: Option<String>,
     pub sample_rate: Option<String>,
     pub channels: Option<u32>,
-    pub channel_layout: Option<String>,
     pub bit_rate: Option<String>,
     pub duration: Option<String>,
     pub disposition: Disposition,
@@ -103,6 +97,14 @@ impl Stream {
             .iter()
             .filter_map(|data| data.rotation)
             .find(|degrees| *degrees != 0.0)
+    }
+
+    /// PQ or HLG, which must be tone-mapped.
+    pub fn is_hdr(&self) -> bool {
+        matches!(
+            self.color_transfer.as_deref(),
+            Some("smpte2084" | "arib-std-b67")
+        )
     }
 }
 
@@ -130,8 +132,6 @@ impl Disposition {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SideData {
-    /// ffprobe's description of the block.
-    pub side_data_type: Option<String>,
     /// Degrees, present on display matrices.
     pub rotation: Option<f64>,
 }

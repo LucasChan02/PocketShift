@@ -16,56 +16,46 @@
   "full": {
    "aac_at": false,
    "libfdk_aac": false,
-   "mjpeg": true,
    "subtitles": true,
    "zscale": true,
    "tonemap": true,
    "overlay": true,
-   "thumbnail": true,
    "soxr": false
   },
   "soxr": {
    "aac_at": false,
    "libfdk_aac": false,
-   "mjpeg": true,
    "subtitles": true,
    "zscale": true,
    "tonemap": true,
    "overlay": true,
-   "thumbnail": true,
    "soxr": true
   },
   "aac_at": {
    "aac_at": true,
    "libfdk_aac": true,
-   "mjpeg": true,
    "subtitles": true,
    "zscale": true,
    "tonemap": true,
    "overlay": true,
-   "thumbnail": true,
    "soxr": true
   },
   "fdk": {
    "aac_at": false,
    "libfdk_aac": true,
-   "mjpeg": true,
    "subtitles": true,
    "zscale": true,
    "tonemap": true,
    "overlay": true,
-   "thumbnail": true,
    "soxr": false
   },
   "bare": {
    "aac_at": false,
    "libfdk_aac": false,
-   "mjpeg": true,
    "subtitles": false,
    "zscale": false,
    "tonemap": false,
    "overlay": false,
-   "thumbnail": false,
    "soxr": false
   }
  },
@@ -18749,7 +18739,7 @@
   ],
   [
    "240000/1001",
-   "240000/1001"
+   "30000/1001"
   ],
   [
    "15",
@@ -18781,7 +18771,7 @@
   ],
   [
    "90000/1",
-   "90000"
+   "30000/1001"
   ],
   [
    "61",

@@ -32,13 +32,6 @@ pub struct Sps {
     pub vui_present: bool,
 }
 
-impl Sps {
-    /// `constraint_set<n>_flag` for `n` in `0..=5`.
-    pub fn constraint_set(&self, n: u8) -> bool {
-        n <= 5 && self.constraint_flags & (0x80 >> n) != 0
-    }
-}
-
 /// Profiles whose SPS carries chroma format and bit depth.
 const EXTENDED_PROFILES: [u8; 13] = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135];
 

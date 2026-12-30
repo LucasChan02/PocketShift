@@ -34,7 +34,7 @@ Depends: libc6 (>= 2.35), libgcc-s1, fontconfig, libxkbcommon0, libxkbcommon-x11
 Recommends: libegl1, libgl1, libwayland-egl1, libdbus-1-3, xdg-desktop-portal, xdg-utils
 Homepage: https://github.com/LucasChan02/PocketShift
 Description: Convert video and music for the PlayStation Portable
- A desktop app and command-line program with their own FFmpeg and a font for
+ A desktop app and command-line program with their own FFmpeg and fonts for
  Chinese, Japanese and Korean subtitles.
 EOF
 dpkg-deb --root-owner-group -Zxz --build "$deb" "$out/PocketShift-linux-x64.deb"

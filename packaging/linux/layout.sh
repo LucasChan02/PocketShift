@@ -18,7 +18,7 @@ layout() {
     ln -s ../lib/pocketshift/pocketshift-cli "$prefix/bin/pocketshift-cli"
     sed -e '/^#/d' -e "s/^Icon=.*/Icon=$id/" packaging/linux/pocketshift.desktop \
         > "$prefix/share/applications/$id.desktop"
-    for size in 48 64 128 256 512; do
+    for size in 16 32 48 64 128 256 512; do
         install -D -m 644 "packaging/icons/pocketshift-$size.png" \
             "$prefix/share/icons/hicolor/${size}x${size}/apps/$id.png"
     done

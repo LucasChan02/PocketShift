@@ -1,10 +1,7 @@
 //! Optional FFmpeg features that improve quality when the build has them.
 
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 
-use crate::process;
 use crate::tools::{Tools, lists_feature};
 
 /// What the FFmpeg build offers beyond the required features.
@@ -15,8 +12,6 @@ pub struct Capabilities {
     pub aac_at: bool,
     /// Fraunhofer AAC encoder, second choice.
     pub libfdk_aac: bool,
-    /// JPEG encoder for thumbnails and cover art.
-    pub mjpeg: bool,
     /// Text subtitle rendering (libass).
     pub subtitles: bool,
     /// HDR colour conversion (zimg).
@@ -25,8 +20,6 @@ pub struct Capabilities {
     pub tonemap: bool,
     /// Bitmap subtitle drawing.
     pub overlay: bool,
-    /// Representative frame selection.
-    pub thumbnail: bool,
     /// The SoX resampler.
     pub soxr: bool,
 }
@@ -34,11 +27,9 @@ pub struct Capabilities {
 impl Capabilities {
     /// Asks FFmpeg. A listing that can't be read counts as offering nothing.
     pub fn detect(tools: &Tools) -> Self {
-        let listing = |flag: &str| {
-            let mut command = process::command(&tools.ffmpeg);
-            command.args(["-hide_banner", flag]);
-            process::run("ffmpeg", command, Duration::from_secs(15))
-                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        let listing = |flag| {
+            tools
+                .ffmpeg_output(&["-hide_banner", flag])
                 .unwrap_or_default()
         };
         Self::from_listings(
@@ -54,12 +45,10 @@ impl Capabilities {
         Self {
             aac_at: encoder("aac_at"),
             libfdk_aac: encoder("libfdk_aac"),
-            mjpeg: encoder("mjpeg"),
             subtitles: filter("subtitles"),
             zscale: filter("zscale"),
             tonemap: filter("tonemap"),
             overlay: filter("overlay"),
-            thumbnail: filter("thumbnail"),
             soxr: version.contains("--enable-libsoxr"),
         }
     }
@@ -72,7 +61,7 @@ mod tests {
     #[test]
     fn reads_encoders_filters_and_build_flags() {
         let caps = Capabilities::from_listings(
-            " A....D libfdk_aac  Fraunhofer FDK AAC\n V....D mjpeg  MJPEG\n",
+            " A....D libfdk_aac  Fraunhofer FDK AAC\n",
             " ... subtitles  V->V  Render text subtitles\n TS. overlay  VV->V  Overlay\n",
             "ffmpeg version 9\nconfiguration: --enable-gpl --enable-libsoxr\n",
         );
@@ -80,7 +69,6 @@ mod tests {
             caps,
             Capabilities {
                 libfdk_aac: true,
-                mjpeg: true,
                 subtitles: true,
                 overlay: true,
                 soxr: true,

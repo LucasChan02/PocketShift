@@ -7,7 +7,7 @@ use iced::{Alignment, Element, Fill, Length, Padding};
 use pocketshift_core::plan::Mode;
 use pocketshift_core::tracks::{AudioTrack, SubtitleChoice, SubtitleTrack};
 
-use super::{Entry, bytes, rule, shade, shorten};
+use super::{Entry, bytes, file_name, rule, shade, shorten};
 use crate::app::{App, Message, SubtitleValue};
 use crate::art::DashedBorder;
 use crate::i18n::Lang;
@@ -65,10 +65,7 @@ fn audio_label(lang: Lang, number: usize, track: &AudioTrack) -> String {
 }
 
 fn summary(lang: Lang, path: &std::path::Path, outcome: Outcome) -> String {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = file_name(path);
     let mut parts = vec![
         if outcome.preserved {
             lang.copied()
@@ -99,8 +96,7 @@ impl App {
     pub(super) fn queue_panel(&self) -> Element<'_, Message> {
         let lang = self.lang;
         let queue = self.queue(self.mode);
-        let running_here = self.running.as_ref().is_some_and(|r| r.mode == self.mode);
-        let can_clear = !running_here && !queue.items.is_empty();
+        let can_clear = !self.running_here() && !queue.items.is_empty();
         let clear = self.labelled_button(
             lang.clear_list(),
             Icon::Trash,
@@ -355,10 +351,7 @@ impl App {
                 )
             }));
             options.extend(info.external.iter().map(|file| {
-                let name = file
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                let name = file_name(file);
                 Entry::new(
                     SubtitleValue::Choice(SubtitleChoice::File(file.clone())),
                     lang.subtitle_file(&shorten(&name, 36)),

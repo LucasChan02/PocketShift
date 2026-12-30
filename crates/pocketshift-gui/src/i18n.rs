@@ -130,7 +130,7 @@ texts! {
     no_subtitles: "No subtitles" | "不加字幕" | "不加字幕" | "字幕なし";
     select_file: "Select a file…" | "選擇檔案…" | "选择文件…" | "ファイルを選択…";
     forced: "forced" | "強制" | "强制" | "強制";
-    add_to_audio_queue: "Add to the Audio queue" | "加到音訊佇列" | "添加到音频队列" | "音声の一覧に追加";
+    add_to_audio_queue: "Add to the Audio queue" | "加到音訊清單" | "添加到音频列表" | "音声の一覧に追加";
     show_file: "Show the saved file" | "顯示已儲存的檔案" | "显示已保存的文件" | "保存したファイルを表示";
     remove: "Remove from the list" | "從清單移除" | "从列表中移除" | "一覧から削除";
     copied: "Copied without re-encoding" | "直接複製，未重新編碼" | "直接复制，未重新编码" | "再エンコードせずにコピー";

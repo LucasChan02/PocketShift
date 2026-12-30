@@ -195,7 +195,7 @@ pub fn restyle(
     ) else {
         return script.to_owned();
     };
-    let height = height.unwrap_or_else(|| match width {
+    let height = height.unwrap_or(match width {
         Some(1280.0) => 1024.0,
         Some(width) => width * 3.0 / 4.0,
         None => UNITS,

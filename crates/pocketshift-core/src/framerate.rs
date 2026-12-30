@@ -86,12 +86,14 @@ impl FrameRate {
     /// Same as [`Self::for_stream`] from ffprobe's two rate strings.
     ///
     /// The source rate is kept. Rounded decimals of conventional rates map to
-    /// their exact forms; 30000/1001 is used when neither string is usable.
+    /// their exact forms. A rate above 120 fps is a timebase rather than a
+    /// cadence, or more than the PSP can use; 30000/1001 is used when neither
+    /// string is usable.
     pub fn from_rates(average: Option<&str>, base: Option<&str>) -> Self {
         [average, base]
             .into_iter()
             .flatten()
-            .find_map(parse_rate)
+            .find_map(|text| parse_rate(text).filter(|rate| rate.fps() <= 120.5))
             .unwrap_or(Self::NTSC)
     }
 }
@@ -198,12 +200,11 @@ mod tests {
         assert_eq!(map("47.952"), "5994/125");
         assert_eq!(map("48000/1001"), "48000/1001");
         assert_eq!(map("61"), "61");
-        assert_eq!(map("90000/1"), "90000");
     }
 
     #[test]
     fn falls_back_to_ntsc() {
-        for rate in ["0/0", "1/0", "-30", "N/A", ""] {
+        for rate in ["0/0", "1/0", "-30", "N/A", "", "1000/1", "90000/1", "240"] {
             assert_eq!(map(rate), "30000/1001", "{rate}");
         }
         assert_eq!(FrameRate::from_rates(None, None), FrameRate::NTSC);

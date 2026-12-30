@@ -11,7 +11,8 @@ mod dump;
 mod sps;
 
 pub use dump::decode_hexdump;
-pub use sps::{Sps, parse_sps};
+pub use sps::Sps;
+use sps::parse_sps;
 
 /// Why an SPS could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -32,7 +33,7 @@ const NAL_SPS: u8 = 7;
 /// Parses the first SPS found in `extradata`.
 pub fn sps_from_extradata(extradata: &[u8]) -> Result<Sps, H264Error> {
     // An AVCDecoderConfigurationRecord with at least one SPS; anything else is
-    // searched for start codes, as `h264_sps()` does.
+    // searched for start codes.
     let avcc = matches!(extradata, [1, _, _, _, _, count, _, _, _, ..] if count & 0x1f != 0);
     let nal = if avcc {
         first_avcc_sps(extradata)
@@ -91,7 +92,8 @@ mod tests {
         assert_eq!((sps.width, sps.height), (480, 272));
         assert_eq!(sps.max_num_ref_frames, 1);
         assert!(sps.frame_mbs_only && !sps.vui_present);
-        assert!(sps.constraint_set(0) && sps.constraint_set(1) && !sps.constraint_set(2));
+        // constraint_set0 and 1 are set, constraint_set2 is not.
+        assert_eq!(sps.constraint_flags & 0xe0, 0xc0);
     }
 
     #[test]

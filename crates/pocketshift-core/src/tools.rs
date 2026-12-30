@@ -57,7 +57,7 @@ impl Tools {
         Ok(missing)
     }
 
-    /// Fails on the first missing feature, like `check_tools()`.
+    /// Fails on the first missing feature.
     pub fn check_features(&self) -> Result<()> {
         match self.missing_features()?.first() {
             Some(name) => Err(Error::MissingFeature(name)),
@@ -71,7 +71,7 @@ impl Tools {
         Ok(text.lines().next().unwrap_or_default().to_owned())
     }
 
-    fn ffmpeg_output(&self, args: &[&str]) -> Result<String> {
+    pub(crate) fn ffmpeg_output(&self, args: &[&str]) -> Result<String> {
         let mut command = process::command(&self.ffmpeg);
         command.args(args);
         let output = process::run("ffmpeg", command, LIST_TIMEOUT)?;
@@ -136,7 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_whole_words_like_check_tools() {
+    fn matches_whole_words() {
         let listing = " ------\n V....D libx264rgb  libx264 H.264 RGB (codec h264)\n A....D aac_mf  AAC (codec aac)\n  E  psp   PSP MP4\n";
         assert!(lists_feature(listing, "libx264rgb"));
         assert!(lists_feature(listing, "psp"));

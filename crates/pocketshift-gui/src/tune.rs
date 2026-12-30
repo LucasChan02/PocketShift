@@ -65,6 +65,10 @@ impl Knob {
                         Some(RateControl::Average(KBPS_SWITCHED.min(now.peak_kbps)))
                     }
                     RateControl::Average(_) if !average => Some(RateControl::Quality(CRF_SWITCHED)),
+                    // Back to the preset's average, held under a lowered peak.
+                    RateControl::Average(kbps) if average => {
+                        Some(RateControl::Average(kbps.min(now.peak_kbps)))
+                    }
                     _ => None,
                 };
             }
@@ -121,6 +125,14 @@ mod tests {
         assert_eq!(up.peak_kbps, Some(3000));
         let down = Knob::Peak(900).apply(up, Quality::High);
         assert_eq!(down.rate, Some(RateControl::Average(900)));
+    }
+
+    #[test]
+    fn a_lowered_peak_still_holds_the_average_after_switching_back() {
+        let low = Knob::Peak(900).apply(Tuning::default(), Quality::High);
+        let constant = Knob::Average(false).apply(low, Quality::High);
+        let back = Knob::Average(true).apply(constant, Quality::High);
+        assert_eq!(back.rate, Some(RateControl::Average(900)));
     }
 
     #[test]

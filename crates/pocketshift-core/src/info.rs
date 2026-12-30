@@ -166,10 +166,7 @@ fn video_track(stream: &Stream) -> VideoTrack {
         color_space: stream.color_space.clone(),
         color_transfer: stream.color_transfer.clone(),
         color_primaries: stream.color_primaries.clone(),
-        hdr: matches!(
-            stream.color_transfer.as_deref(),
-            Some("smpte2084" | "arib-std-b67")
-        ),
+        hdr: stream.is_hdr(),
         duration: positive_number(stream.duration.as_deref()),
         bit_rate: positive_number(stream.bit_rate.as_deref()) as u64,
         default: stream.disposition.default != 0,

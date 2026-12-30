@@ -1,6 +1,6 @@
 # PocketShift
 
-PocketShift converts video and audio files for the PlayStation Portable. It runs on Windows, Linux and macOS, and includes FFmpeg and a font for Chinese, Japanese and Korean subtitles.
+PocketShift converts video and audio files for the PlayStation Portable. It runs on Windows, Linux and macOS, and includes FFmpeg and fonts for Chinese, Japanese and Korean subtitles.
 
 ![PocketShift with four videos in the Video queue](docs/screenshot.png)
 
@@ -32,7 +32,7 @@ flatpak install --user ./PocketShift-linux-x64.flatpak
 chmod +x PocketShift-linux-x64.AppImage && ./PocketShift-linux-x64.AppImage
 ```
 
-The programs are not signed. On Windows, select **More info**, then **Run anyway**. On macOS, select **Open Anyway** under **System Settings → Privacy & Security**.
+The programs are not signed. On Windows, select **More info**, then **Run anyway**. On macOS 15 and later, select **Open Anyway** under **System Settings → Privacy & Security**. On earlier versions, right-click the app and choose **Open**.
 
 ## Use
 
@@ -65,11 +65,11 @@ In the AppImage, use `--cli` in place of `pocketshift-cli`. In the Flatpak, use 
 
 ## Build from source
 
-You need Rust 1.91 or later, and FFmpeg with libx264 and libmp3lame.
+You need Rust 1.92 or later, and FFmpeg with libx264 and libmp3lame (plus libass to burn in subtitles). On Ubuntu or Debian, run `bash packaging/linux/install-deps.sh` first.
 
 ```sh
 bash packaging/fonts/fetch.sh
 cargo run --release -p pocketshift-gui
 ```
 
-Licenses of the bundled parts are in [design/NOTICE.md](design/NOTICE.md).
+Licenses of the bundled parts are in each package's `LICENSES` folder and in [NOTICE.md](https://github.com/LucasChan02/PocketShift/blob/main/design/NOTICE.md).

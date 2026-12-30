@@ -93,7 +93,7 @@ pub struct Preset {
     pub mp3: i64,
 }
 
-/// The `PRESETS` table.
+/// The bit rates of `quality`.
 pub const fn preset(quality: Quality) -> Preset {
     let (video, ceiling, mp3) = match quality {
         // 4 Mbps is the highest peak written for the PSP.

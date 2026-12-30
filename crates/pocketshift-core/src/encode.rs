@@ -270,7 +270,8 @@ impl Engine {
         }
         // Ctrl+C can reach FFmpeg before the flag is seen here.
         cancel.check()?;
-        Err(failure(&log, plan.hdr))
+        // HDR and SDR BT.2020 both need the zscale filter.
+        Err(failure(&log, plan.bt2020))
     }
 }
 
