@@ -22,6 +22,10 @@ WizardStyle=modern
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
+[UninstallDelete]
+; The settings the app saves.
+Type: filesandordirs; Name: "{userappdata}\PocketShift"
+
 [Icons]
 Name: "{autoprograms}\PocketShift"; Filename: "{app}\PocketShift.exe"
 

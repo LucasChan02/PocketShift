@@ -15,6 +15,7 @@
 //! | [`filters`], [`command`] | FFmpeg filter graphs and argument lists |
 //! | [`encode`], [`validate`] | Running FFmpeg and checking the result |
 //! | [`publish`], [`convert`] | Naming and moving results; one file end to end |
+//! | [`process`], [`scratch`] | Child processes and working folders that don't outlive the program |
 //! | [`scan`] | Collecting input files |
 //! | [`tracks`] | The audio and subtitle tracks to choose from |
 //! | [`series`] | Subtitle files, matched by episode |
@@ -41,10 +42,11 @@ pub mod info;
 pub mod naming;
 pub mod plan;
 pub mod probe;
-mod process;
+pub mod process;
 pub mod profile;
 pub mod publish;
 pub mod scan;
+pub mod scratch;
 pub mod series;
 pub mod tools;
 pub mod tracks;

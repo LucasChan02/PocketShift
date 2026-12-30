@@ -1,7 +1,8 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Builds dist/PocketShift-windows-x64.zip.
+Builds dist/PocketShift-windows-x64.zip and, from the same files, the single
+program dist/PocketShift-windows-x64-portable.exe.
 .EXAMPLE
 ./packaging/windows/package.ps1 -FFmpegDir ffmpeg-dist
 #>
@@ -18,14 +19,15 @@ $ffmpeg = (Resolve-Path $FFmpegDir).Path
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location $root
 
+# A static C runtime, so that no Visual C++ redistributable is needed. With
+# --target the flag does not reach build scripts and procedural macros.
+$target = 'x86_64-pc-windows-msvc'
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+$targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+$built = Join-Path $targetRoot "$target/release"
 if (-not $BinDir) {
-    # A static C runtime, so that no Visual C++ redistributable is needed. With
-    # --target the flag does not reach build scripts and procedural macros.
-    $target = 'x86_64-pc-windows-msvc'
-    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     cargo build --release --target $target -p pocketshift-gui -p pocketshift-cli
-    $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
-    $BinDir = Join-Path $targetRoot "$target/release"
+    $BinDir = $built
 }
 
 $out = (New-Item -ItemType Directory -Force $OutDir).FullName
@@ -55,4 +57,10 @@ Copy-Item "$ffmpeg/licenses/LICENSE.md" (Join-Path $licenses 'FFmpeg-LICENSE.md'
 
 $zip = Join-Path $out 'PocketShift-windows-x64.zip'
 Compress-Archive -Path $app -DestinationPath $zip -Force
-Get-Item $zip | Select-Object Name, Length
+
+$env:POCKETSHIFT_PAYLOAD = $app
+cargo build --release --target $target -p pocketshift-portable
+$env:POCKETSHIFT_PAYLOAD = $null
+$portable = Join-Path $out 'PocketShift-windows-x64-portable.exe'
+Copy-Item (Join-Path $built 'PocketShift-portable.exe') $portable -Force
+Get-Item $zip, $portable | Select-Object Name, Length

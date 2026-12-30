@@ -19,6 +19,7 @@ use crate::command::{
 use crate::fonts::{FontSet, bundled_dir, resolve};
 use crate::plan::{Plan, Subtitle, SubtitleFont};
 use crate::probe::positive_number;
+use crate::scratch::{self, Scratch};
 use crate::tools::Tools;
 use crate::validate::validate;
 use crate::{Error, Result, process};
@@ -68,8 +69,10 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Detects the optional features of `tools`.
+    /// Detects the optional features of `tools`, and removes what an earlier
+    /// run that was killed left in the temporary folder.
     pub fn new(tools: Tools) -> Self {
+        scratch::sweep(&std::env::temp_dir());
         let context = BuildContext {
             caps: Capabilities::detect(&tools),
             threads: default_threads(),
@@ -93,9 +96,7 @@ impl Engine {
         cancel: &CancelToken,
     ) -> Result<()> {
         cancel.check()?;
-        let work = tempfile::Builder::new()
-            .prefix("pocketshift-sub-")
-            .tempdir()?;
+        let work = Scratch::new_in(&std::env::temp_dir())?;
         let mut plan = plan.clone();
         let context = self.prepare_subtitle(source, &mut plan, work.path(), cancel)?;
         let plan = &plan;
@@ -105,9 +106,6 @@ impl Engine {
             self.run_ffmpeg(args, plan, share, progress, cancel)
         };
         if plan.two_pass() {
-            let work = tempfile::Builder::new()
-                .prefix("pocketshift-pass-")
-                .tempdir()?;
             let log = work.path().join("x264");
             run(Stage::First(&log), 0.0, 0.45)?;
             run(Stage::Second(&log), 0.45, 0.55)?;
@@ -231,7 +229,7 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // The guard kills the child however this function is left.
-        let mut child = Guard(ffmpeg.spawn().map_err(launch)?);
+        let mut child = Guard(process::spawn(&mut ffmpeg).map_err(launch)?);
         let stdout = child.0.stdout.take();
         let mut stderr = child.0.stderr.take();
 

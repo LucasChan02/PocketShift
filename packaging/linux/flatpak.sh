@@ -27,12 +27,11 @@ flatpak install --user --noninteractive flathub \
 flatpak build-init "$work/build" "$id" org.freedesktop.Sdk org.freedesktop.Platform "$runtime"
 layout "$app" "$work/build/files" "$id"
 # Host files: media, subtitle files beside them and a PSP's storage must be
-# readable by path. Temporary encodes go to disk, not the sandbox's RAM.
+# readable by path. Temporary files stay in the sandbox's /tmp, which is memory.
 flatpak build-finish "$work/build" \
     --command=PocketShift \
-    --share=ipc --socket=wayland --socket=fallback-x11 --device=dri \
-    --filesystem=host --filesystem=/media --filesystem=/run/media --filesystem=/mnt \
-    --env=TMPDIR=/var/tmp
+    --share=ipc --socket=wayland --socket=fallback-x11 \
+    --filesystem=host --filesystem=/media --filesystem=/run/media --filesystem=/mnt
 flatpak build-export "$work/repo" "$work/build"
 flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
     "$work/repo" "$out/PocketShift-linux-x64.flatpak" "$id"

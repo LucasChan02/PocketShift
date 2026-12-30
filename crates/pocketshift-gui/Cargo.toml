@@ -14,7 +14,20 @@ path = "src/main.rs"
 pocketshift-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-iced = { version = "0.14", features = ["svg", "canvas", "image"] }
+# Drawn in software, without the GPU: a sixth of the memory, and no shader cache
+# left on the disk.
+iced = { version = "0.14", default-features = false, features = [
+    "canvas",
+    "crisp",
+    "image",
+    "linux-theme-detection",
+    "svg",
+    "thread-pool",
+    "tiny-skia",
+    "wayland",
+    "web-colors",
+    "x11",
+] }
 rfd = "0.18"
 futures = "0.3"
 dirs = "7"

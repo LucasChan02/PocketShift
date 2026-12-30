@@ -7,6 +7,7 @@ use crate::encode::{CancelToken, Engine};
 use crate::plan::{Plan, Settings, plan_for, sidecar_subtitle};
 use crate::probe::probe;
 use crate::publish::{Transfer, move_file, publish, replace_file};
+use crate::scratch::{self, Scratch};
 use crate::tracks::{Choices, Tracks, tracks};
 use crate::{Error, Result};
 
@@ -67,11 +68,12 @@ impl Engine {
         )?;
         let folder = destination.root.join(plan.folder());
         fs::create_dir_all(&folder)?;
+        scratch::sweep(&folder);
         // Removed, with anything left in it, when dropped.
         let (work, transfer): (_, Transfer) = if destination.stage_locally {
-            (tempfile::tempdir()?, move_file)
+            (Scratch::new_in(&std::env::temp_dir())?, move_file)
         } else {
-            (tempfile::tempdir_in(&folder)?, replace_file)
+            (Scratch::new_in(&folder)?, replace_file)
         };
         let temp = work.path().join(format!("pending{}", plan.extension()));
         self.encode(file, &temp, &plan, progress, cancel)?;

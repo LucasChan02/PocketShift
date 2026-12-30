@@ -49,7 +49,7 @@ For a folder, copy its `VIDEO` and `MUSIC` folders to the top level of the PSP s
 - **Audio:** MP3, M4A or WAV. Compatible MP3 and AAC tracks can be copied without a new encode.
 - **Limits:** under 4 GB for each file, and under 6 h 30 min for a video.
 
-Settings are chosen for PSP system software 6.6x. Playback on a real PSP is not tested yet. Convert one short file first.
+Settings are chosen for PSP system software 6.6x.
 
 ## Command line
 

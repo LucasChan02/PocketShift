@@ -1,8 +1,33 @@
 #!/bin/sh
 # Starts the app, or with --cli the command-line program.
 here="$(dirname "$(readlink -f "$0")")/usr/lib/pocketshift"
+program=PocketShift
 if [ "${1:-}" = "--cli" ]; then
     shift
-    exec "$here/pocketshift-cli" "$@"
+    program=pocketshift-cli
 fi
-exec "$here/PocketShift" "$@"
+
+# Settings stay beside the AppImage, leaving nothing in the home folder. A
+# folder named like the AppImage plus ".config" is the runtime's own way.
+if [ -n "${APPIMAGE:-}" ] && [ ! -d "$APPIMAGE.config" ]; then
+    export POCKETSHIFT_SETTINGS="${APPIMAGE%/*}/PocketShift.settings.json"
+fi
+
+# Without FUSE the AppImage unpacks itself into the temporary folder, and the
+# runtime fails to remove it (AppImage/type2-runtime issue 166).
+case "${APPDIR:-}" in
+*/appimage_extracted_*)
+    if [ -z "${NO_CLEANUP:-}" ]; then
+        # Copies running at the same time share the folder: the last removes it.
+        if command -v flock > /dev/null; then
+            exec 9< "$APPDIR"
+            flock -s 9
+        fi
+        trap 'if ! command -v flock > /dev/null || flock -n -x 9; then rm -rf "$APPDIR"; fi' EXIT
+        trap 'exit 129' HUP INT TERM
+        "$here/$program" "$@"
+        exit
+    fi
+    ;;
+esac
+exec "$here/$program" "$@"

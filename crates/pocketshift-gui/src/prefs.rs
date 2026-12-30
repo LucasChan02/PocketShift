@@ -123,7 +123,13 @@ pub fn default_folder() -> PathBuf {
         .join("PSP Export")
 }
 
+/// The portable packages name a file beside themselves, to leave nothing in the
+/// user's profile. Installed copies use the configuration folder.
 fn file() -> Option<PathBuf> {
+    if let Some(portable) = std::env::var_os("POCKETSHIFT_SETTINGS").filter(|path| !path.is_empty())
+    {
+        return Some(portable.into());
+    }
     Some(
         dirs::config_dir()?
             .join("PocketShift")

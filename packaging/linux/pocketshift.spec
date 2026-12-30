@@ -23,9 +23,6 @@ Requires:   libX11.so.6()(64bit)
 Requires:   libX11-xcb.so.1()(64bit)
 Requires:   libXcursor.so.1()(64bit)
 Requires:   libXi.so.6()(64bit)
-Recommends: libEGL.so.1()(64bit)
-Recommends: libGL.so.1()(64bit)
-Recommends: libwayland-egl.so.1()(64bit)
 Recommends: libdbus-1.so.3()(64bit)
 Recommends: xdg-desktop-portal
 Recommends: xdg-utils

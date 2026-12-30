@@ -5,5 +5,4 @@ set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
     build-essential pkg-config \
-    libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-    libvulkan-dev
+    libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev

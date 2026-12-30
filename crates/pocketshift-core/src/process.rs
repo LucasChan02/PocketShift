@@ -1,8 +1,9 @@
-//! Running a short-lived tool with captured output and a time limit.
+//! Starting child processes, and running a short-lived tool with captured
+//! output and a time limit.
 
 use std::io::{self, Read};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,14 +23,72 @@ pub(crate) fn command(program: &Path) -> Command {
     command
 }
 
+/// Spawns `command` so that it ends if this program does without stopping it,
+/// as when killed from the task manager. macOS offers no way to ask for that.
+pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    die_with_parent(command);
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    join_job(&child);
+    Ok(child)
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn die_with_parent(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: between fork and exec the closure only makes one system call,
+    // which touches no memory of the program.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+/// Puts `child` in a job that Windows empties when this program ends. Its own
+/// children stay out of it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn join_job(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+
+    // The handle is never closed, so it closes however the program ends.
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: no name or security attributes; `limits` is a plain
+        // structure, valid when zeroed, whose size is passed along.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            );
+            job as usize
+        }
+    });
+    // SAFETY: both handles are open. A failure leaves the child as it was.
+    unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle()) };
+}
+
 /// Runs `command` to completion, killing it after `timeout`.
 pub(crate) fn run(tool: &'static str, mut command: Command, timeout: Duration) -> Result<Output> {
     let launch = |source| Error::Launch { tool, source };
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(launch)?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawn(&mut command).map_err(launch)?;
 
     // Drain both pipes concurrently so a chatty child can't block on a full one.
     let stdout = drain(child.stdout.take());

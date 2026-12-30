@@ -41,4 +41,5 @@ find out -type f
 for file in VIDEO/clip.MP4 VIDEO/clip.THM MUSIC/tone.MP3 MUSIC/clip.MP3; do
     [[ -f "out/$file" ]] || fail "$file was not written"
 done
+[[ -z "$(find out -name '.pocketshift-*')" ]] || fail "a working folder was left behind"
 echo "smoke test OK"

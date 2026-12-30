@@ -140,7 +140,12 @@ jobs:
           image=dist/PocketShift-linux-x64.AppImage
           "$image" --appimage-extract > /dev/null
           bash packaging/smoke-test.sh squashfs-root/usr/lib/pocketshift/pocketshift-cli usr/lib/pocketshift/bin/ffmpeg
-          APPIMAGE_EXTRACT_AND_RUN=1 "$image" --cli doctor
+          # Unpacking itself must leave nothing behind, here or in the home folder.
+          clean="$(mktemp -d)"
+          mkdir "$clean/home" "$clean/tmp"
+          HOME="$clean/home" TMPDIR="$clean/tmp" APPIMAGE_EXTRACT_AND_RUN=1 "$image" --cli doctor
+          find "$clean" -mindepth 2
+          test -z "$(find "$clean" -mindepth 2)"
           code=0
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 20 "$image" || code=$?
           test "$code" = 124
@@ -211,6 +216,21 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           path: dist/PocketShift-windows-x64.zip
+          archive: false
+          if-no-files-found: error
+      # It must start the app and leave nothing in the temporary folder.
+      - name: Test the portable program
+        run: |
+          $portable = Start-Process dist/PocketShift-windows-x64-portable.exe -PassThru
+          Start-Sleep 30
+          $app = Get-Process PocketShift -ErrorAction SilentlyContinue
+          if (-not $app) { throw 'the app did not start' }
+          $app | Stop-Process -Force
+          if (-not $portable.WaitForExit(30000)) { throw 'the portable program did not exit' }
+          if (Get-ChildItem $env:TEMP -Force -Filter '.pocketshift-*') { throw 'a temporary folder was left behind' }
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/PocketShift-windows-x64-portable.exe
           archive: false
           if-no-files-found: error
       # Optional: a failure here leaves the zip and the job as they are.

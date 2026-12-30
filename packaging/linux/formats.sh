@@ -31,7 +31,7 @@ Architecture: amd64
 Maintainer: LucasChan02 <LucasChan02@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/usr" | cut -f 1)
 Depends: libc6 (>= 2.35), libgcc-s1, fontconfig, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6
-Recommends: libegl1, libgl1, libwayland-egl1, libdbus-1-3, xdg-desktop-portal, xdg-utils
+Recommends: libdbus-1-3, xdg-desktop-portal, xdg-utils
 Homepage: https://github.com/LucasChan02/PocketShift
 Description: Convert video and music for the PlayStation Portable
  A desktop app and command-line program with their own FFmpeg and fonts for
